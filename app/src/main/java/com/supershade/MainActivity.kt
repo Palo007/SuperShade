@@ -282,6 +282,16 @@ class MainActivity : ComponentActivity() {
                             superHaptics.lightTap()
                             connector.requestPermission()
                         },
+                        onGrantAllViaShizuku = {
+                            superHaptics.lightTap()
+                            val result = com.supershade.shizuku.ShizukuGrants.grantAll(this@MainActivity, governor)
+                            notifAccessGranted = isNotificationAccessGranted()
+                            overlayGranted = Settings.canDrawOverlays(this@MainActivity)
+                            writeSettingsGranted = Settings.System.canWrite(this@MainActivity)
+                            accessibilityGranted = isAccessibilityServiceEnabled()
+                            if (result.failed.isEmpty()) "Granted ${result.granted.size} permissions."
+                            else "Granted ${result.granted.size}; couldn't grant: ${result.failed.joinToString()}."
+                        },
                         onOpenShizukuManager = {
                             superHaptics.lightTap()
                             try {

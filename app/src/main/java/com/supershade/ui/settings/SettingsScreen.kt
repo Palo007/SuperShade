@@ -202,6 +202,8 @@ fun SettingsScreen(
     onGrantAccessibility: () -> Unit = {},
     onRequestShizukuPermission: () -> Unit = {},
     onOpenShizukuManager: () -> Unit = {},
+    /** Grants every permission through Shizuku; returns a status line to show. */
+    onGrantAllViaShizuku: suspend () -> String = { "" },
     onCheckUpdate: () -> Unit,
     isCheckingUpdate: Boolean = false,
     onShowWhatsNew: () -> Unit,
@@ -533,6 +535,31 @@ fun SettingsScreen(
 
                 AnimatedVisibility(visible = permissionsExpanded) {
                     Column(modifier = Modifier.fillMaxWidth()) {
+                        // 0. Every permission at once, through Shizuku (like SuperShade Pro).
+                        val grantScope = rememberCoroutineScope()
+                        var grantStatus by remember { mutableStateOf<String?>(null) }
+                        var granting by remember { mutableStateOf(false) }
+                        PermissionRow(
+                            icon = Icons.Default.Security,
+                            title = "Grant every permission",
+                            subtitle = grantStatus ?: if (shizukuOk)
+                                "One tap through Shizuku: notification access, overlay, accessibility, system & secure settings, Do Not Disturb, phone, Bluetooth, camera, no battery limits"
+                            else "Needs Shizuku connected and authorized (see below)",
+                            isGranted = false,
+                            isRecommended = shizukuOk,
+                            actionText = if (granting) "Granting…" else "Grant all",
+                            onClick = if (shizukuOk && !granting) ({
+                                granting = true
+                                grantStatus = "Granting…"
+                                grantScope.launch {
+                                    grantStatus = try { onGrantAllViaShizuku() } catch (e: Exception) { "Failed: ${e.message}" }
+                                    granting = false
+                                }
+                            }) else null,
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
+
                         // 1. Notification Access (Required)
                         PermissionRow(
                             icon = Icons.Default.Notifications,
