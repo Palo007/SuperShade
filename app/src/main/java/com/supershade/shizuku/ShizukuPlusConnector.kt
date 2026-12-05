@@ -76,7 +76,8 @@ class ShizukuPlusConnector(private val context: Context) {
         val pm = context.packageManager
         return isPackageInstalled(pm, PACKAGE_SHIZUKU_PLUS) ||
                isPackageInstalled(pm, PACKAGE_SHIZUKU_STANDARD) ||
-               isPackageInstalled(pm, PACKAGE_SHIZUKU_MANAGER)
+               isPackageInstalled(pm, PACKAGE_SHIZUKU_MANAGER) ||
+               isPackageInstalled(pm, PACKAGE_SHEVERY)
     }
 
     fun getManagerPackage(): String? {
@@ -84,6 +85,7 @@ class ShizukuPlusConnector(private val context: Context) {
         return when {
             isPackageInstalled(pm, PACKAGE_SHIZUKU_PLUS) -> PACKAGE_SHIZUKU_PLUS
             isPackageInstalled(pm, PACKAGE_SHIZUKU_MANAGER) -> PACKAGE_SHIZUKU_MANAGER
+            isPackageInstalled(pm, PACKAGE_SHEVERY) -> PACKAGE_SHEVERY
             isPackageInstalled(pm, PACKAGE_SHIZUKU_STANDARD) -> PACKAGE_SHIZUKU_STANDARD
             else -> null
         }
@@ -107,7 +109,7 @@ class ShizukuPlusConnector(private val context: Context) {
         } catch (e: Exception) {}
 
         // 3. Try standard Shizuku Manager
-        for (pkg in listOf(PACKAGE_SHIZUKU_MANAGER, PACKAGE_SHIZUKU_STANDARD)) {
+        for (pkg in listOf(PACKAGE_SHIZUKU_MANAGER, PACKAGE_SHEVERY, PACKAGE_SHIZUKU_STANDARD)) {
             pm.getLaunchIntentForPackage(pkg)?.let {
                 return it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
@@ -150,5 +152,7 @@ class ShizukuPlusConnector(private val context: Context) {
         const val PACKAGE_SHIZUKU_PLUS = "af.shizuku.plus.api"
         const val PACKAGE_SHIZUKU_STANDARD = "moe.shizuku.privileged.api"
         const val PACKAGE_SHIZUKU_MANAGER = "moe.shizuku.manager"
+        /** Shevery, a Shizuku fork (moe.shizuku.manager.MainActivity under its own package). */
+        const val PACKAGE_SHEVERY = "com.hamondev.shevery"
     }
 }
