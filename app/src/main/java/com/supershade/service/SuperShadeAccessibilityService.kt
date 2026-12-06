@@ -20,6 +20,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
@@ -59,6 +61,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
     private var windowManager: WindowManager? = null
     private var touchCaptureView: View? = null
+    /** Every window of the zone (Plus: split around a gap, sized by its settings). */
+    private var zoneViews: List<View> = emptyList()
     @Volatile private var isSuperShadeActive = false
     @Volatile private var currentSplitGestureMode = com.supershade.settings.SplitGestureMode.SEPARATE_70_30
     /** Epoch-ms of the last time SuperShade was opened via TYPE_WINDOWS_CHANGED; used to debounce false triggers. */
@@ -122,6 +126,14 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             .onEach { mode ->
                 currentSplitGestureMode = mode
             }
+            .launchIn(scope)
+
+        @OptIn(kotlinx.coroutines.FlowPreview::class)
+        // Plus: the swipe zone's start, end, depth and island gap.
+        com.supershade.plus.PlusSettings.changes(this)
+            .filter { it in com.supershade.plus.PlusZoneKeys }
+            .debounce(300) // Plus: slider ticks settle before the relayout
+            .onEach { relayoutTouchCapture() }
             .launchIn(scope)
     }
 
@@ -197,36 +209,37 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
         touchCaptureView = view
         captureParams = params
-        try {
-            wm.addView(view, params)
-            android.util.Log.i("SuperShadeA11y", "TYPE_ACCESSIBILITY_OVERLAY touch window added successfully at height $statusBarHeightPx px")
-        } catch (e: Exception) {
-            android.util.Log.e("SuperShadeA11y", "Failed to add TYPE_ACCESSIBILITY_OVERLAY window", e)
-        }
+        val statusBarPx = statusBarHeightPx - (20 * resources.displayMetrics.density).toInt()
+        zoneViews = com.supershade.plus.GestureZones.addWindows(this, wm, view, params, statusBarPx)
+        android.util.Log.i("SuperShadeA11y", "Touch zone added as ${zoneViews.size} window(s)")
+    }
+
+    /** The zone's settings changed: lay it out again. */
+    private fun relayoutTouchCapture() {
+        if (touchCaptureView == null) return
+        detachAccessibilityTouchCapture()
+        attachAccessibilityTouchCapture()
     }
 
     private var captureParams: WindowManager.LayoutParams? = null
 
     private fun setCaptureTouchable(touchable: Boolean) {
-        val view = touchCaptureView ?: return
-        val p = captureParams ?: return
-        val flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        if (flags == p.flags) return
-        p.flags = flags
-        try { windowManager?.updateViewLayout(view, p) } catch (_: Exception) {}
+        if (touchCaptureView == null) return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        captureParams?.let { it.flags = if (touchable) it.flags and flag.inv() else it.flags or flag }
+        // Plus: each piece of the zone has its own window params.
+        for (view in zoneViews) {
+            val p = view.layoutParams as? WindowManager.LayoutParams ?: continue
+            val flags = if (touchable) p.flags and flag.inv() else p.flags or flag
+            if (flags == p.flags) continue
+            p.flags = flags
+            try { windowManager?.updateViewLayout(view, p) } catch (_: Exception) {}
+        }
     }
 
     private fun detachAccessibilityTouchCapture() {
-        touchCaptureView?.let { view ->
-            try {
-                if (view.isAttachedToWindow) {
-                    windowManager?.removeViewImmediate(view)
-                }
-            } catch (t: Throwable) {
-                android.util.Log.w("SuperShadeA11y", "Error removing touch window", t)
-            }
-        }
+        com.supershade.plus.GestureZones.removeWindows(windowManager, zoneViews)
+        zoneViews = emptyList()
         touchCaptureView = null
     }
 
@@ -250,6 +263,10 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                                 w.title?.toString() == "NotificationShade" &&
                                 w.layer >= 2
                         } catch (t: Throwable) { false }
+                    }
+                    if (isSystemShadeVisible && com.supershade.plus.PlusSettings.strictBlock(this)) {
+                        // Plus: the system's shade isn't allowed open at all.
+                        scope.launch { governor.collapse() }
                     }
                     if (isSystemShadeVisible) {
                         lastShadeOpenTimeMs = now
@@ -447,7 +464,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (isSuperShadeActive) {
+        if (isSuperShadeActive || touchCaptureView != null) {
             detachAccessibilityTouchCapture()
             attachAccessibilityTouchCapture()
         }

@@ -18,10 +18,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
@@ -66,6 +70,7 @@ class ShadeService : Service() {
     // Lifecycle
     // ---------------------------------------------------------------------------
 
+    @OptIn(kotlinx.coroutines.FlowPreview::class)
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
@@ -93,34 +98,76 @@ class ShadeService : Service() {
         )
         gestureOverlay?.attach()
 
+        // Plus: the swipe zone's start, end, depth and island gap lay it out again.
+        // Debounced: a slider being dragged writes on every tick.
+        com.supershade.plus.PlusSettings.changes(this)
+            .filter { key -> key in com.supershade.plus.PlusZoneKeys }
+            .debounce(300L)
+            .onEach { relayoutGestureZone() }
+            .launchIn(scope)
+
+        // Plus: with the strict block on, the system shade's block is re-asserted now and then
+        // and as the screen comes on, in case something lifted it.
+        // Turning it off hands the shade back to SuperShade's own "block system shade" setting.
+        com.supershade.plus.StrictBlock.start(
+            this,
+            scope,
+            block = { if (governor.canRunPrivileged) governor.disableExpansion() },
+            restore = {
+                val keepBlocked = settings.isActive.first() && settings.blockSystemShade.first()
+                if (keepBlocked) governor.disableExpansion() else governor.enableExpansion()
+            },
+        )
+
         // Show peek cards for new notifications when the shade panel is closed.
         notificationRepo.newNotifications
             .onEach { notification ->
+                // Plus: buzz as the phone would (vibrate mode or sound on, never silent).
+                com.supershade.plus.NotificationBuzz.onNew(this, notification)
                 if (!shadeViewModel.state.value.isOpen) {
                     headsUpOverlay.show(notification)
                 }
             }
             .launchIn(scope)
 
-        // Show ambient media card when track changes and shade is closed
+        // Show the ambient media card when a NEW track starts and the shade is closed.
+        // Plus: not on every play/pause (resuming the same song is not news), and a track whose
+        // artist arrives a moment after its title is one pop-up, not two.
         var lastMediaKey: Pair<String, String>? = null
+        var mediaPopupJob: kotlinx.coroutines.Job? = null
+        // Plus: the media pop-up follows the player live (a pinned one stays up for a while).
+        val liveMedia = shadeViewModel.state.map { it.media }
+            .stateIn(scope, kotlinx.coroutines.flow.SharingStarted.Eagerly, shadeViewModel.state.value.media)
         combine(shadeViewModel.state.map { it.media }, settings.ambientMediaWidgetEnabled) { media, ambientEnabled ->
             media to ambientEnabled
         }
         .onEach { (media, ambientEnabled) ->
-            if (ambientEnabled && media != null && media.isPlaying && !shadeViewModel.state.value.isOpen) {
-                val key = media.title to media.artist
-                if (key != lastMediaKey && media.title.isNotBlank()) {
-                    lastMediaKey = key
-                    headsUpOverlay.showMedia(
-                        media = media,
-                        onPlayPause = { shadeViewModel.mediaPlayPause() },
-                        onSkipNext = { shadeViewModel.mediaSkipNext() },
-                        onSkipPrevious = { shadeViewModel.mediaSkipPrevious() },
-                    )
-                }
-            } else if (media == null || !media.isPlaying) {
+            if (media == null) {
+                // The player is gone: the next song it plays is new again.
                 lastMediaKey = null
+                mediaPopupJob?.cancel()
+                headsUpOverlay.onMediaGone()
+            } else if (ambientEnabled && media.isPlaying && media.title.isNotBlank()) {
+                val key = media.title to media.artist
+                if (key != lastMediaKey) {
+                    lastMediaKey = key
+                    mediaPopupJob?.cancel()
+                    mediaPopupJob = scope.launch {
+                        kotlinx.coroutines.delay(1_200L)
+                        val now = shadeViewModel.state.value.media
+                        if (now != null && now.isPlaying && now.title == media.title &&
+                            !shadeViewModel.state.value.isOpen
+                        ) {
+                            headsUpOverlay.showMedia(
+                                media = now,
+                                mediaFlow = liveMedia,
+                                onPlayPause = { shadeViewModel.mediaPlayPause() },
+                                onSkipNext = { shadeViewModel.mediaSkipNext() },
+                                onSkipPrevious = { shadeViewModel.mediaSkipPrevious() },
+                            )
+                        }
+                    }
+                }
             }
         }
         .launchIn(scope)
@@ -178,8 +225,20 @@ class ShadeService : Service() {
         return START_STICKY
     }
 
+    /** Plus: the swipe zone is laid out in pixels, so a rotation or unfold lays it out again. */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        relayoutGestureZone()
+    }
+
+    private fun relayoutGestureZone() {
+        gestureOverlay?.detach()
+        gestureOverlay?.attach()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        com.supershade.plus.StrictBlock.stop(this)
         gestureOverlay?.detach()
         gestureOverlay = null
         headsUpOverlay.destroy()

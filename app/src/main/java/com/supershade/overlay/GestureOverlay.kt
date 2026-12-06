@@ -31,6 +31,8 @@ class GestureOverlay(
 
     private val windowManager = context.getSystemService(WindowManager::class.java)
     private var overlayView: View? = null
+    /** Every window of the zone (Plus: split around a gap, sized by its settings; [com.supershade.plus.GestureZones]). */
+    private var zoneViews: List<View> = emptyList()
 
     private val captureHeight = run {
         val extra = (20 * context.resources.displayMetrics.density).toInt()
@@ -95,32 +97,30 @@ class GestureOverlay(
             })
         }
         overlayView = view
-        try {
-            windowManager.addView(view, params)
-        } catch (_: Exception) {}
+        val wm = windowManager ?: return
+        // Plus: the zone's start, end, depth and island gap; the pull split still maps by absolute raw x.
+        val statusBarPx = params.height - (20 * context.resources.displayMetrics.density).toInt()
+        zoneViews = com.supershade.plus.GestureZones.addWindows(context, wm, view, params, statusBarPx)
     }
 
     /** While the shade is open the strip must not swallow touches meant for the shade's top edge. */
     fun setTouchable(touchable: Boolean) {
-        val view = overlayView ?: return
-        val newFlags = if (touchable) {
-            params.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
-        } else {
-            params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        if (overlayView == null) return
+        val flag = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        params.flags = if (touchable) params.flags and flag.inv() else params.flags or flag
+        // Plus: each piece of the zone has its own window params.
+        for (view in zoneViews) {
+            val p = view.layoutParams as? WindowManager.LayoutParams ?: continue
+            val newFlags = if (touchable) p.flags and flag.inv() else p.flags or flag
+            if (newFlags == p.flags) continue
+            p.flags = newFlags
+            try { windowManager?.updateViewLayout(view, p) } catch (_: Exception) {}
         }
-        if (newFlags == params.flags) return
-        params.flags = newFlags
-        try { windowManager?.updateViewLayout(view, params) } catch (_: Exception) {}
     }
 
     fun detach() {
-        overlayView?.let { view ->
-            try {
-                if (view.isAttachedToWindow) {
-                    windowManager?.removeViewImmediate(view)
-                }
-            } catch (_: Throwable) {}
-        }
+        com.supershade.plus.GestureZones.removeWindows(windowManager, zoneViews)
+        zoneViews = emptyList()
         overlayView = null
     }
 }
