@@ -3550,6 +3550,10 @@ fun SettingsScreen(
         if (page == SettingsPage.FEEDBACK) {
             FeedbackSettingsPage()
         }
+
+        if (page == SettingsPage.PLUS) {
+            com.supershade.plus.PlusSettingsPage(shizukuConnected = shizukuOk)
+        }
         Spacer(Modifier.height(16.dp))
     }
 }

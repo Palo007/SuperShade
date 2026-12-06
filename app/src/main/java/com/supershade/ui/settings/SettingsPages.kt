@@ -15,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Notifications
@@ -78,6 +79,7 @@ enum class SettingsPage(
     TILES("Quick settings", "Tile shape, size, columns, wide cards", Icons.Default.ViewModule),
     NOTIFICATIONS("Notifications", "Density, sorting, categories, hidden apps", Icons.Default.Notifications),
     FEEDBACK("Haptics & popups", "Vibration strength, popup style and opacity", Icons.Default.Vibration),
+    PLUS("Plus", "Swipe zone, strict block, glow, privacy chips, active apps", Icons.Default.AutoAwesome),
     ABOUT("About", "Version, updates, what's new", Icons.Default.Info),
 }
 
@@ -117,6 +119,18 @@ private val searchIndex: List<Pair<String, SettingsPage>> = listOf(
     "Haptic strength, vibration" to SettingsPage.FEEDBACK,
     "Popup style, pure black, glass" to SettingsPage.FEEDBACK,
     "Popup opacity" to SettingsPage.FEEDBACK,
+    "Frosted glass blur strength (pop-up)" to SettingsPage.FEEDBACK,
+    "Swipe zone (start, end, depth)" to SettingsPage.PLUS,
+    "Gap for the dynamic island" to SettingsPage.PLUS,
+    "Never let the system shade open (strict block)" to SettingsPage.PLUS,
+    "Swipe-to-dismiss sensitivity" to SettingsPage.PLUS,
+    "Vibrate for notifications" to SettingsPage.PLUS,
+    "Pop-ups come out of the camera (Genie animation)" to SettingsPage.PLUS,
+    "Background blur strength" to SettingsPage.PLUS,
+    "Ambient glow" to SettingsPage.PLUS,
+    "Media card in the shade: full, compact, hidden" to SettingsPage.PLUS,
+    "Camera and microphone in use (privacy chips)" to SettingsPage.PLUS,
+    "Active apps button" to SettingsPage.PLUS,
     "Check for updates" to SettingsPage.ABOUT,
     "What's new" to SettingsPage.ABOUT,
 )
@@ -328,6 +342,11 @@ internal fun FeedbackSettingsPage(settings: ShadeSettings = koinInject()) {
             onValueChangeFinished = { scope.launch { settings.setPopupOpacity(dragOpacity) } },
             valueRange = 0.3f..1f,
         )
+    }
+
+    // Plus (D1): the blur strength belongs to the Frosted glass style only.
+    if (style == PopupStyle.GLASS) {
+        com.supershade.plus.PopupBlurSetting()
     }
 }
 

@@ -1,0 +1,251 @@
+package com.supershade.plus
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
+
+/**
+ * SuperShade 2's "Plus" settings page: where along the top a swipe opens the shade (with a gap for
+ * a dynamic island), how deep that reaches, the strict block of the system's own shade, swipe and
+ * pop-up behaviour, the backdrop blur and the glow, privacy chips and the Active apps button.
+ */
+@Composable
+fun PlusSettingsPage(shizukuConnected: Boolean) {
+    val context = LocalContext.current
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        PlusCard("Swipe zone") {
+            var start by remember { mutableIntStateOf(PlusSettings.zoneStart(context)) }
+            var end by remember { mutableIntStateOf(PlusSettings.zoneEnd(context)) }
+            SliderRow("Swipe zone starts", "$start% from the left", start, 0..95, { PlusSettings.put(context, PlusSettings.ZONE_START, start) }) {
+                start = it.coerceAtMost(end - 5)
+            }
+            SliderRow("Swipe zone ends", "$end% from the left", end, 5..100, { PlusSettings.put(context, PlusSettings.ZONE_END, end) }) {
+                end = it.coerceAtLeast(start + 5)
+            }
+            var gap by remember { mutableIntStateOf(PlusSettings.islandGap(context)) }
+            SliderRow(
+                "Gap for the dynamic island",
+                if (gap == 0) "None: the whole zone opens the shade" else "$gap% of the width over the camera stays free to tap",
+                gap, 0..70, { PlusSettings.put(context, PlusSettings.ISLAND_GAP, gap) },
+            ) {
+                gap = it
+            }
+            var depth by remember { mutableIntStateOf(PlusSettings.zoneExtraDp(context)) }
+            SliderRow("Swipe zone depth", "Status bar plus $depth dp", depth, 0..80, { PlusSettings.put(context, PlusSettings.ZONE_EXTRA_DP, depth) }) {
+                depth = it
+            }
+            Divider()
+            var strict by remember { mutableStateOf(PlusSettings.strictBlock(context)) }
+            SwitchRow(
+                "Never let the system shade open",
+                if (shizukuConnected) "Through Shizuku the system's shade is blocked and kept blocked, and closed at once if it slips open."
+                else "Needs Shizuku running. The system's shade is blocked and kept blocked, and closed at once if it slips open.",
+                strict,
+            ) {
+                strict = it
+                PlusSettings.put(context, PlusSettings.STRICT_BLOCK, it)
+            }
+        }
+        PlusCard("Notifications") {
+            var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
+            SliderRow(
+                "Swipe-to-dismiss sensitivity",
+                when {
+                    swipe < 15 -> "Low: about half the card's width"
+                    swipe < 60 -> "Medium: about a quarter to a third of the card's width"
+                    else -> "High: as little as a seventh of the card's width"
+                },
+                swipe, 0..100,
+            ) {
+                swipe = it
+                PlusSettings.put(context, PlusSettings.SWIPE_SENSITIVITY, it)
+            }
+            Divider()
+            var buzz by remember { mutableStateOf(PlusSettings.notificationVibrate(context)) }
+            SwitchRow(
+                "Vibrate for notifications",
+                "A short buzz when a notification arrives, only if its channel vibrates. Off by default, as the system already vibrates. Never in silent mode or Do Not Disturb.",
+                buzz,
+            ) {
+                buzz = it
+                PlusSettings.put(context, PlusSettings.NOTIFICATION_VIBRATE, it)
+            }
+            Divider()
+            var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
+            SwitchRow(
+                "Pop-ups come out of the camera",
+                "Notification and media pop-ups pour out from behind the camera, like a window coming out of the macOS Dock. Off: they slide down.",
+                genie,
+            ) {
+                genie = it
+                PlusSettings.put(context, PlusSettings.POPUP_ANIMATION, it)
+            }
+        }
+        PlusCard("Look") {
+            var mediaMode by remember { mutableStateOf(PlusSettings.mediaCardMode(context)) }
+            Text("Media card in the shade", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when (mediaMode) {
+                    PlusSettings.MEDIA_CARD_COMPACT -> "Compact: a slim row (the arrow on the card makes it full)"
+                    PlusSettings.MEDIA_CARD_HIDDEN -> "Hidden: no media card in the shade (the pop-up and lock screen widget stay)"
+                    else -> "Full: cover, progress and controls (the arrow on the card makes it compact)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                listOf(
+                    PlusSettings.MEDIA_CARD_FULL to "Full",
+                    PlusSettings.MEDIA_CARD_COMPACT to "Compact",
+                    PlusSettings.MEDIA_CARD_HIDDEN to "Hidden",
+                ).forEach { (mode, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = mediaMode == mode,
+                        onClick = {
+                            mediaMode = mode
+                            PlusSettings.put(context, PlusSettings.MEDIA_CARD, mode)
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            Divider()
+            var shadeBlur by remember { mutableIntStateOf(PlusSettings.backdropBlur(context)) }
+            SliderRow(
+                "Background blur",
+                when {
+                    shadeBlur == 0 -> "Off: the screen behind the shade stays sharp"
+                    shadeBlur == 100 -> "100%: as the backdrop style has it"
+                    shadeBlur < 100 -> "$shadeBlur%: lighter than the backdrop style's own blur"
+                    else -> "$shadeBlur%: deeper than the backdrop style's own blur"
+                },
+                shadeBlur, 0..200,
+            ) {
+                shadeBlur = it
+                PlusSettings.put(context, PlusSettings.BACKDROP_BLUR, it)
+            }
+            Divider()
+            var glow by remember { mutableStateOf(PlusSettings.ambientGlow(context)) }
+            SwitchRow(
+                "Ambient glow",
+                "A soft, slowly drifting colour behind the panel (the playing song's colour), so a dark background still has depth.",
+                glow,
+            ) {
+                glow = it
+                PlusSettings.put(context, PlusSettings.AMBIENT_GLOW, it)
+            }
+        }
+        PlusCard("Status") {
+            var privacy by remember { mutableStateOf(PlusSettings.privacyChips(context)) }
+            SwitchRow(
+                "Camera and microphone in use",
+                "Shows a green chip under the header while any app is using the camera or the microphone.",
+                privacy,
+            ) {
+                privacy = it
+                PlusSettings.put(context, PlusSettings.PRIVACY_CHIPS, it)
+            }
+            Divider()
+            var activeApps by remember { mutableStateOf(PlusSettings.activeApps(context)) }
+            SwitchRow(
+                "Active apps",
+                "A button listing the apps running in the background, each with Stop. With Shizuku, Stop ends the app in one tap.",
+                activeApps,
+            ) {
+                activeApps = it
+                PlusSettings.put(context, PlusSettings.ACTIVE_APPS, it)
+            }
+        }
+    }
+}
+
+/** Just the pop-up blur slider, for the Haptics & popups page (shown with the Frosted glass pop-up style). */
+@Composable
+fun PopupBlurSetting() {
+    val context = LocalContext.current
+    var blur by remember { mutableIntStateOf(PlusSettings.popupBlur(context)) }
+    SliderRow(
+        "Frosted glass blur strength",
+        if (blur == 0) "Off: pop-ups leave the screen behind them sharp" else "$blur% blur behind notification and media pop-ups",
+        blur, 0..100,
+    ) {
+        blur = it
+        PlusSettings.put(context, PlusSettings.POPUP_BLUR, it)
+    }
+}
+
+@Composable
+private fun Divider() {
+    HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
+}
+
+@Composable
+private fun PlusCard(title: String, content: @Composable () -> Unit) {
+    Column {
+        Text(
+            title,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(start = 8.dp, top = 12.dp, bottom = 6.dp),
+        )
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surfaceContainer,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.padding(16.dp)) { content() }
+        }
+    }
+}
+
+@Composable
+private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.padding(start = 12.dp))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun SliderRow(title: String, subtitle: String, value: Int, range: IntRange, onFinished: (() -> Unit)? = null, onChange: (Int) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Spacer(Modifier.height(2.dp))
+        Slider(
+            value = value.toFloat(),
+            onValueChange = { onChange(it.roundToInt()) },
+            onValueChangeFinished = onFinished,
+            valueRange = range.first.toFloat()..range.last.toFloat(),
+        )
+    }
+}
