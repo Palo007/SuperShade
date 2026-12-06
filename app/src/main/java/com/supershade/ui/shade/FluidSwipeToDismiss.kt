@@ -63,6 +63,9 @@ class FluidSwipeState internal constructor(
     internal var offset by mutableFloatStateOf(0f)
     internal var widthPx by mutableFloatStateOf(1f)
 
+    /** Plus: share of the width a release must pass to dismiss (Settings -> SuperShade Plus -> swipe sensitivity). */
+    internal var commitFraction by mutableFloatStateOf(0.28f)
+
     /** The release animation (commit or spring back). A new touch cancels it. */
     internal var settleJob: Job? = null
 
@@ -70,7 +73,7 @@ class FluidSwipeState internal constructor(
     val offsetPx: Float get() = offset
 
     /** Distance after which a release commits the dismissal. */
-    val thresholdPx: Float get() = widthPx * 0.28f
+    val thresholdPx: Float get() = widthPx * commitFraction
 
     /** 0..1 progress towards the commit threshold-ish range, used for background effects. */
     val progress: Float get() = (abs(offset) / (widthPx * 0.5f)).coerceIn(0f, 1f)
@@ -101,7 +104,15 @@ fun FluidSwipeToDismiss(
     val context = LocalContext.current
     val haptics: SuperHaptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
     val density = LocalDensity.current
-    val flingVelocityPx = with(density) { 900.dp.toPx() }
+    // Plus: swipe sensitivity (0..100, default 35) sets the release distance and fling speed.
+    // 35 gives SS2's own 28 % / 900 dp/s; 0 is a long deliberate swipe, 100 a light touch.
+    val sensitivity = remember(context) { com.supershade.plus.PlusSettings.swipeSensitivity(context) / 100f }
+    val commitFraction = if (sensitivity <= 0.35f) 0.50f - (sensitivity / 0.35f) * 0.22f
+    else 0.28f - ((sensitivity - 0.35f) / 0.65f) * 0.14f
+    val flingDp = if (sensitivity <= 0.35f) 1800f - (sensitivity / 0.35f) * 900f
+    else 900f - ((sensitivity - 0.35f) / 0.65f) * 450f
+    state.commitFraction = commitFraction
+    val flingVelocityPx = with(density) { flingDp.dp.toPx() }
     val minExitSpeedPx = with(density) { 2400.dp.toPx() }
     val currentOnDismissed by rememberUpdatedState(onDismissed)
     val allowStart by rememberUpdatedState(enableStartToEnd)

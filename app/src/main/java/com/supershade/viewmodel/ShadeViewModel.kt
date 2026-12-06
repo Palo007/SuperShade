@@ -770,7 +770,13 @@ class ShadeViewModel(
 
     fun launchNotification(notification: com.supershade.domain.notification.model.ShadeNotification) {
         notificationRepo.recordLaunch(notification)
-        com.supershade.util.PendingIntents.openNotification(context, notification.contentIntent, notification.packageName)
+        // Plus: a notification marked to go away once opened goes, as the system shade does it.
+        // Only when the notification's own intent went out (not the open-the-app fallback).
+        if (com.supershade.util.PendingIntents.send(notification.contentIntent, what = "contentIntent")) {
+            notificationRepo.autoCancelAfterLaunch(notification.key)
+        } else {
+            com.supershade.util.PendingIntents.openApp(context, notification.packageName)
+        }
         close()
     }
 
@@ -849,6 +855,20 @@ class ShadeViewModel(
     fun clearDismissedHistory() {
         notificationRepo.clearDismissedHistory()
     }
+
+    // --- Plus: active apps ---
+
+    /** The packages whose notifications mark a running foreground service. */
+    fun foregroundServicePackages(): List<String> = notificationRepo.foregroundServicePackages()
+
+    /** Whether commands can be run with Shizuku's privileges. */
+    val canRunPrivileged: Boolean get() = governor.canRunPrivileged
+
+    /** Runs a command with Shizuku's privileges and returns what it printed ("" when it can't run). */
+    suspend fun shellOutput(vararg command: String): String = governor.runShellOutput(*command)
+
+    /** Runs a command with Shizuku's privileges; whether it ran and succeeded. */
+    suspend fun shell(vararg command: String): Boolean = governor.runShell(*command)
 
     // --- Power & Security actions ---
 

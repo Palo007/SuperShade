@@ -846,12 +846,13 @@ fun NotificationFeed(
                 }
                 items(
                     items = section.groups,
-                    key = { "${it.packageName}::${it.groupKey.orEmpty()}::${section.type.name}" },
+                    // Plus: no section in the key, so a group moving between sections glides there.
+                    key = { "${it.packageName}::${it.groupKey.orEmpty()}" },
                 ) { group ->
                     if (group.isStacked) {
                         GroupedNotificationCard(
                             group = group,
-                            onDismissGroup = { group.notifications.forEach { onDismiss(it.key) } },
+                            onDismissGroup = { group.notifications.filter { it.isClearable }.forEach { onDismiss(it.key) } },
                             onDismiss = onDismiss,
                             onNotificationClick = onNotificationClick,
                             onSnooze = onSnooze,
@@ -949,7 +950,7 @@ fun TogetherNotificationFeed(
                 .fillMaxWidth()
                 .animateContentSize(
                     animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioLowBouncy,
+                        dampingRatio = Spring.DampingRatioNoBouncy, // Plus: no bounce, so the list does not wobble
                         stiffness = Spring.StiffnessMediumLow,
                     )
                 ),
@@ -1050,7 +1051,7 @@ fun TogetherNotificationFeed(
                     if (group.isStacked) {
                         GroupedNotificationCard(
                             group = group,
-                            onDismissGroup = { group.notifications.forEach { onDismiss(it.key) } },
+                            onDismissGroup = { group.notifications.filter { it.isClearable }.forEach { onDismiss(it.key) } },
                             onDismiss = onDismiss,
                             onNotificationClick = onNotificationClick,
                             onSnooze = onSnooze,

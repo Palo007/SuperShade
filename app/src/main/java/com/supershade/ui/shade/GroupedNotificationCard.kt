@@ -150,6 +150,9 @@ fun GroupedNotificationCard(
     FluidSwipeToDismiss(
         state = swipeState,
         onDismissed = { onDismissGroup() },
+        // Plus: a group of only ongoing notifications can't be swiped away (they'd come back).
+        enableStartToEnd = group.notifications.any { it.isClearable },
+        enableEndToStart = group.notifications.any { it.isClearable },
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
             SwipeDismissHint(swipeState, when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE_GROUP]"; is ShadeTheme.Nothing -> "CLEAR GROUP"; else -> "Clear group" })
@@ -260,7 +263,8 @@ fun GroupedNotificationCard(
                 border = cardBorder,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium))
+                    // Plus: size changes settle without overshoot, so the cards below don't jiggle.
+                    .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow))
                     .combinedClickable(
                         interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
                         indication = LocalIndication.current,
@@ -651,8 +655,8 @@ fun GroupedNotificationCard(
                 // Expanded: individual cards grouped by notification channel
                 AnimatedVisibility(
                     visible = expanded,
-                    enter = expandVertically(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)),
-                    exit = shrinkVertically(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium)),
+                    enter = expandVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)),
+                    exit = shrinkVertically(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)),
                 ) {
                     Column {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 14.dp))

@@ -63,6 +63,7 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.MusicNote
@@ -120,6 +121,7 @@ import com.supershade.domain.notification.model.NotificationAction
 import com.supershade.domain.notification.model.ShadeNotification
 import com.supershade.settings.ShadeSettings
 import com.supershade.settings.PopupStyle
+import com.supershade.plus.genieReveal
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import com.supershade.ui.theme.CyberpunkShadeTheme
@@ -173,12 +175,29 @@ class HeadsUpOverlay(
         }
     }
 
+    /** Plus: the media pop-up was pinned: it stays up (through song changes) until let go or swiped away. */
+    private var mediaPinned: Boolean
+        get() = com.supershade.plus.PopupPin.value
+        set(v) { com.supershade.plus.PopupPin.value = v }
+
+    /** Plus: re-shows the media pop-up last shown, so a pinned one comes back after a notification's. */
+    private var lastMedia: (() -> Unit)? = null
+    private var mediaPopupShowing = false
+
     /** Blur only helps see-through styles; opaque or black cards skip it. */
     private fun applyPopupWindowStyle(style: PopupStyle) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val blur = style == PopupStyle.MATCH_THEME || style == PopupStyle.GLASS
-        params.flags = if (blur) params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+        // Plus: on the Frosted glass style the radius follows the blur-strength setting
+        // (percent of SS2's own radius; default 100 keeps today's look, 0 turns the blur off).
+        val baseRadius = (22 * context.resources.displayMetrics.density).toInt().coerceIn(50, 90)
+        val radius = if (style == PopupStyle.GLASS) {
+            baseRadius * com.supershade.plus.PlusSettings.popupBlur(context) / 100
+        } else baseRadius
+        val on = blur && radius > 0
+        params.flags = if (on) params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         else params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
+        params.blurBehindRadius = radius
     }
 
     private val params = WindowManager.LayoutParams(
@@ -283,8 +302,8 @@ class HeadsUpOverlay(
                                     handler.post { dismissCurrent() }
                                 },
                                 onPauseAutoDismiss = {
+                                    // Plus: only the auto-dismiss is cancelled; queued show() posts stay.
                                     currentDismissToken = null
-                                    handler.removeCallbacksAndMessages(null)
                                 },
                             )
                           }
@@ -305,7 +324,11 @@ class HeadsUpOverlay(
             val token = Any()
             currentDismissToken = token
             handler.postDelayed({
-                if (currentDismissToken === token) dismissCurrent()
+                if (currentDismissToken === token) {
+                    dismissCurrent()
+                    // Plus: a pinned media pop-up comes back once the notification's has gone.
+                    if (mediaPinned) lastMedia?.let { reshow -> handler.postDelayed({ if (mediaPinned && currentView == null) reshow() }, 300L) }
+                }
             }, autoDismissMs)
         }
     }
@@ -319,9 +342,13 @@ class HeadsUpOverlay(
         onSkipNext: () -> Unit,
         onSkipPrevious: () -> Unit,
         autoDismissMs: Long = 6_000L,
+        mediaFlow: kotlinx.coroutines.flow.StateFlow<MediaState?>? = null,
     ) {
         handler.post {
             dismissCurrent()
+            applyPopupWindowStyle(popupStyle)
+            mediaPopupShowing = true
+            lastMedia = { showMedia(mediaFlow?.value ?: media, onPlayPause, onSkipNext, onSkipPrevious, autoDismissMs, mediaFlow) }
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
 
@@ -370,18 +397,33 @@ class HeadsUpOverlay(
                         LocalSuperHaptics provides superHaptics,
                     ) {
                         themeWrapper {
+                            // Plus: follow live media state so icon, progress and title stay current.
+                            val liveMedia by produceState(media) { mediaFlow?.collect { m -> if (m != null) value = m } }
                             AmbientMediaCard(
-                                media = media,
+                                media = liveMedia,
                                 isAmoled = isAmoled,
                                 onPlayPause = onPlayPause,
                                 onSkipNext = onSkipNext,
                                 onSkipPrevious = onSkipPrevious,
+                                pinned = mediaPinned,
+                                onPin = { pin ->
+                                    mediaPinned = pin
+                                    if (pin) {
+                                        currentDismissToken = null
+                                    } else {
+                                        // Let go: it leaves a few seconds later, as an unpinned one does.
+                                        val t = Any()
+                                        currentDismissToken = t
+                                        handler.postDelayed({ if (currentDismissToken === t) dismissCurrent() }, 3_000L)
+                                    }
+                                },
                                 onHide = {
+                                    mediaPinned = false
                                     handler.post { dismissCurrent() }
                                 },
                                 onPauseAutoDismiss = {
+                                    // Plus: only the auto-dismiss is cancelled; queued show() posts stay.
                                     currentDismissToken = null
-                                    handler.removeCallbacksAndMessages(null)
                                 },
                             )
                         }
@@ -398,16 +440,32 @@ class HeadsUpOverlay(
                 return@post
             }
 
-            val token = Any()
-            currentDismissToken = token
-            handler.postDelayed({
-                if (currentDismissToken === token) dismissCurrent()
-            }, autoDismissMs)
+            // Plus: a pinned pop-up stays up.
+            if (!mediaPinned) {
+                val token = Any()
+                currentDismissToken = token
+                handler.postDelayed({
+                    if (currentDismissToken === token) dismissCurrent()
+                }, autoDismissMs)
+            }
+        }
+    }
+
+    /** Plus: the media session ended; drop a showing media pop-up (and its pin). */
+    fun onMediaGone() {
+        handler.post {
+            if (mediaPopupShowing) {
+                mediaPinned = false
+                lastMedia = null
+                dismissCurrent()
+            }
         }
     }
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        mediaPinned = false
+        lastMedia = null
         dismissCurrent()
     }
 
@@ -418,6 +476,7 @@ class HeadsUpOverlay(
             } catch (_: Exception) {}
             currentView = null
         }
+        mediaPopupShowing = false
         currentLifecycleOwner?.destroy()
         currentLifecycleOwner = null
     }
@@ -490,9 +549,13 @@ class HeadsUpOverlay(
         val hideThresholdPx = ctx.resources.displayMetrics.density * 36f
         val dismissThresholdPx = ctx.resources.displayMetrics.density * 110f
 
+        // Plus: out from behind the camera (Genie), else SS2's own slide-in.
+        val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
             visible = visible,
-            enter = slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
+            modifier = if (genie) Modifier.genieReveal() else Modifier,
+            enter = if (genie) androidx.compose.animation.EnterTransition.None
+            else slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
         ) {
             val cardShape = when (theme) {
                 is ShadeTheme.Cyberpunk -> ChamferedCornerShape(12.dp)
@@ -976,6 +1039,8 @@ class HeadsUpOverlay(
         onPlayPause: () -> Unit,
         onSkipNext: () -> Unit,
         onSkipPrevious: () -> Unit,
+        pinned: Boolean = false,
+        onPin: (Boolean) -> Unit = {},
         onHide: () -> Unit,
         onPauseAutoDismiss: () -> Unit,
     ) {
@@ -990,9 +1055,13 @@ class HeadsUpOverlay(
         val offsetY = remember { Animatable(0f) }
         val hideThresholdPx = ctx.resources.displayMetrics.density * 36f
 
+        // Plus: out from behind the camera (Genie), else SS2's own slide-in.
+        val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
             visible = visible,
-            enter = slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
+            modifier = if (genie) Modifier.genieReveal() else Modifier,
+            enter = if (genie) androidx.compose.animation.EnterTransition.None
+            else slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
         ) {
             val cardShape = when (theme) {
                 is ShadeTheme.Cyberpunk -> ChamferedCornerShape(12.dp)
@@ -1213,6 +1282,23 @@ class HeadsUpOverlay(
                             horizontalArrangement = Arrangement.spacedBy(4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
+                            // Plus: pin keeps the pop-up up until let go or swiped away.
+                            var isPinned by remember { mutableStateOf(pinned) }
+                            IconButton(
+                                onClick = {
+                                    haptics.lightTap()
+                                    isPinned = !isPinned
+                                    onPin(isPinned)
+                                },
+                                modifier = Modifier.size(34.dp),
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PushPin,
+                                    contentDescription = if (isPinned) "Unpin" else "Pin",
+                                    tint = if (isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                             IconButton(
                                 onClick = {
                                     onPauseAutoDismiss()

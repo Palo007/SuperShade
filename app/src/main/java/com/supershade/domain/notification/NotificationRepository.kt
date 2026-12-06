@@ -161,11 +161,19 @@ class NotificationRepository(
         vault?.saveHistory(_dismissedHistory.value)
     }
 
+    /**
+     * Plus: when each notification takes its place in the list. An app re-posting a notification
+     * (a step counter, a download, music) refreshes its post time every time, which used to throw
+     * it to the top and re-animate the whole list. It now keeps its place; only a new notification,
+     * or a non-ongoing one with new words, moves up.
+     */
+    private val sortTimes = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     private fun sortNotifications(list: List<ShadeNotification>): List<ShadeNotification> {
         val pinned = _pinnedKeys.value
         return list.sortedWith(
             compareByDescending<ShadeNotification> { it.key in pinned }
-                .thenByDescending { it.postTime }
+                .thenByDescending { sortTimes[it.key] ?: it.postTime }
         )
     }
 
@@ -254,6 +262,17 @@ class NotificationRepository(
         com.supershade.service.NotificationCollector.instance?.refreshNotifications()
     }
 
+    /**
+     * Plus: the packages running a foreground service, which Android marks on the notification the
+     * service must show. This is the list behind "Active apps" when Shizuku isn't there to ask
+     * the system for it.
+     */
+    fun foregroundServicePackages(): List<String> =
+        activeSbns.values
+            .filter { (it.notification.flags and android.app.Notification.FLAG_FOREGROUND_SERVICE) != 0 }
+            .map { it.packageName }
+            .distinct()
+
     fun onNotificationPosted(sbn: StatusBarNotification) {
         activeSbns[sbn.key] = sbn
 
@@ -274,11 +293,25 @@ class NotificationRepository(
         if (isSnoozed(shade.key)) return
 
         // Capture whether this key is genuinely new BEFORE updating the list.
-        val isNew = _notifications.value.none { it.key == shade.key }
+        val existing = _notifications.value.firstOrNull { it.key == shade.key }
+        val isNew = existing == null
+
+        // Plus: a notification already in the list is updated where it stands. It moves to the top
+        // only when it is new, or (not being an ongoing one, or a progress bar) says something new.
+        // A restored (Vault) copy being replaced by its live notification counts as new.
+        val moveUp = existing == null || existing.isRestored ||
+            (!shade.isOngoing && shade.progressMax == 0 && (existing.title != shade.title || existing.text != shade.text))
+        if (moveUp) sortTimes[shade.key] = shade.postTime
+        else if (!sortTimes.containsKey(shade.key)) sortTimes[shade.key] = existing?.postTime ?: shade.postTime
 
         if (shade.isVaultable()) vault?.save(shade, pinned = shade.key in _pinnedKeys.value)
 
         _notifications.update { current ->
+            if (!moveUp && current.any { it.key == shade.key } &&
+                current.none { it.isRestored && it.sameContentAs(shade) }
+            ) {
+                return@update current.map { if (it.key == shade.key) shade else it }
+            }
             // The live notification replaces its restored copy, matched by key or content
             // (some apps repost after a restart under a new id).
             val without = current.filter {
@@ -306,6 +339,7 @@ class NotificationRepository(
 
     fun onNotificationRemoved(key: String, reason: Int = 0) {
         activeSbns.remove(key)
+        sortTimes.remove(key)
         if (_voiceRecorderNotification.value?.key == key) {
             _voiceRecorderNotification.value = null
         }
@@ -341,6 +375,15 @@ class NotificationRepository(
             }
         }
         _notifications.update { current -> current.filter { it.key != key } }
+    }
+
+    /** Plus: a notification marked to go away once opened goes, as the system shade does it. */
+    fun autoCancelAfterLaunch(key: String) {
+        if (key in _pinnedKeys.value) return
+        val sbn = activeSbns[key] ?: return
+        if (sbn.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL != 0 && sbn.isClearable) {
+            canceller?.invoke(key)
+        }
     }
 
     fun cancelAndRemove(key: String) {
