@@ -35,6 +35,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -151,6 +152,15 @@ fun ShadeRoot(
 
     val context = LocalContext.current
     var showPowerMenu by remember { mutableStateOf(false) }
+    // Media card long-press -> "Media settings…": the app's settings (hidden players live under Plus).
+    fun openMediaSettings() {
+        try {
+            context.startActivity(
+                Intent(context, com.supershade.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+            onDismiss()
+        } catch (_: Exception) {}
+    }
 
     // Plus: which parts are on, the active apps list (and its sheet), and the colour of the
     // playing song for the ambient glow.
@@ -906,6 +916,12 @@ fun ShadeRoot(
                                     )
 
                                     shadeMedia?.let { media ->
+                                        HideableMediaCard(
+                                            media = media,
+                                            onHide = { viewModel.hideMedia() },
+                                            onAlwaysHide = { viewModel.alwaysHideMedia() },
+                                            onOpenSettings = { openMediaSettings() },
+                                        ) { onLongPress ->
                                         PixelMediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -914,8 +930,9 @@ fun ShadeRoot(
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
-                                                modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
+                                                modifier = Modifier.openMediaOnTap(onLongPress) { viewModel.openMediaApp() },
                                             )
+                                        }
                                     }
                                 } else {
                                     // ── One UI Layout in Together Mode ──
@@ -1013,6 +1030,12 @@ fun ShadeRoot(
 
                                     // Media card
                                     shadeMedia?.let { media ->
+                                        HideableMediaCard(
+                                            media = media,
+                                            onHide = { viewModel.hideMedia() },
+                                            onAlwaysHide = { viewModel.alwaysHideMedia() },
+                                            onOpenSettings = { openMediaSettings() },
+                                        ) { onLongPress ->
                                         MediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -1022,7 +1045,9 @@ fun ShadeRoot(
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
+                                                onLongPress = onLongPress,
                                             )
+                                        }
                                     }
                                 }
 
@@ -1104,6 +1129,12 @@ fun ShadeRoot(
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         // Media playback card (if active)
                                     shadeMedia?.let { media ->
+                                        HideableMediaCard(
+                                            media = media,
+                                            onHide = { viewModel.hideMedia() },
+                                            onAlwaysHide = { viewModel.alwaysHideMedia() },
+                                            onOpenSettings = { openMediaSettings() },
+                                        ) { onLongPress ->
                                         if (state.theme == ShadeTheme.Pixel) {
                                             PixelMediaCard(
                                                 media = media,
@@ -1113,7 +1144,7 @@ fun ShadeRoot(
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
-                                                modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
+                                                modifier = Modifier.openMediaOnTap(onLongPress) { viewModel.openMediaApp() },
                                             )
                                         } else {
                                             MediaCard(
@@ -1125,7 +1156,9 @@ fun ShadeRoot(
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
+                                                onLongPress = onLongPress,
                                             )
+                                        }
                                         }
                                     }
 
@@ -1213,6 +1246,12 @@ fun ShadeRoot(
                                         )
 
                                         shadeMedia?.let { media ->
+                                        HideableMediaCard(
+                                            media = media,
+                                            onHide = { viewModel.hideMedia() },
+                                            onAlwaysHide = { viewModel.alwaysHideMedia() },
+                                            onOpenSettings = { openMediaSettings() },
+                                        ) { onLongPress ->
                                             PixelMediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -1221,9 +1260,10 @@ fun ShadeRoot(
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
-                                                modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
+                                                modifier = Modifier.openMediaOnTap(onLongPress) { viewModel.openMediaApp() },
                                             )
                                         }
+                                    }
                                     } else {
                                         QuickSettingsGrid(
                                             tiles = state.tiles,
@@ -1288,6 +1328,12 @@ fun ShadeRoot(
 
                                         // Media playback card (if active)
                                         shadeMedia?.let { media ->
+                                        HideableMediaCard(
+                                            media = media,
+                                            onHide = { viewModel.hideMedia() },
+                                            onAlwaysHide = { viewModel.alwaysHideMedia() },
+                                            onOpenSettings = { openMediaSettings() },
+                                        ) { onLongPress ->
                                             MediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -1297,8 +1343,10 @@ fun ShadeRoot(
                                                 mediaCollapsed = mediaCollapsed,
                                                 onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
+                                                onLongPress = onLongPress,
                                             )
                                         }
+                                    }
                                     }
                                 }
                             }
@@ -1491,6 +1539,17 @@ fun ShadeRoot(
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 36.dp),
                     )
+
+                    // "YouTube hidden · Undo" after the media card is swiped or long-press hidden.
+                    MediaHiddenUndoBar(
+                        // One pill at a time: they sit in the same spot.
+                        hiddenPackage = state.lastHiddenMediaPackage.takeIf { state.lastDismissedNotification == null },
+                        onUndo = { viewModel.undoHideMedia() },
+                        onClearUndo = { viewModel.clearUndoHideMedia() },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 36.dp),
+                    )
                 }
             }
             }
@@ -1593,10 +1652,12 @@ fun ShadeRoot(
 }
 
 /** Taps on the media card that no control handles open the playing app. */
-private fun Modifier.openMediaOnTap(onOpen: () -> Unit): Modifier = clickable(
+private fun Modifier.openMediaOnTap(onLongPress: (() -> Unit)?, onOpen: () -> Unit): Modifier = combinedClickable(
     interactionSource = null,
     indication = null,
     onClickLabel = "Open app",
+    onLongClickLabel = "Hide options",
+    onLongClick = onLongPress,
     onClick = onOpen,
 )
 

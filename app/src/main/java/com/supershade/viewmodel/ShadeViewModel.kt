@@ -807,6 +807,29 @@ class ShadeViewModel(
         state.value.media?.customStopAction?.invoke()
     }
 
+    /** Swipe or long-press -> Hide: no card until this player plays again (pauses it if playing). */
+    fun hideMedia() {
+        val pkg = state.value.media?.takeIf { !it.isRecording }?.packageName ?: return
+        mediaRepo.hide(pkg)
+        _state.update { it.copy(lastHiddenMediaPackage = pkg) }
+    }
+
+    /** Long-press -> Always hide: this app never gets a media card (undo in Settings -> Plus). */
+    fun alwaysHideMedia() {
+        val pkg = state.value.media?.takeIf { !it.isRecording }?.packageName ?: return
+        mediaRepo.alwaysHide(pkg)
+    }
+
+    fun undoHideMedia() {
+        val pkg = state.value.lastHiddenMediaPackage ?: return
+        mediaRepo.unhide(pkg)
+        _state.update { it.copy(lastHiddenMediaPackage = null) }
+    }
+
+    fun clearUndoHideMedia() {
+        _state.update { it.copy(lastHiddenMediaPackage = null) }
+    }
+
     fun mediaSkipNext() { mediaRepo.skipNext() }
 
     fun mediaSkipPrevious() { mediaRepo.skipPrevious() }

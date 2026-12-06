@@ -45,6 +45,36 @@ object PlusSettings {
             ?.takeIf { it == MEDIA_CARD_FULL || it == MEDIA_CARD_COMPACT || it == MEDIA_CARD_HIDDEN }
             ?: MEDIA_CARD_FULL
 
+    const val MEDIA_HIDDEN_UNTIL_PLAY = "media_hidden_until_play"
+    const val MEDIA_ALWAYS_HIDDEN = "media_always_hidden"
+    const val MEDIA_AUTO_HIDE_MINUTES = "media_auto_hide_minutes"
+    /** Choices for [mediaAutoHideMinutes]; 0 is never. */
+    val MEDIA_AUTO_HIDE_CHOICES = listOf(0, 15, 60, 240)
+
+    /** Players swiped away (or auto-hidden): no card until they play again or open a new session. */
+    fun mediaHiddenUntilPlay(context: Context): Set<String> =
+        prefs(context).getStringSet(MEDIA_HIDDEN_UNTIL_PLAY, null)?.toSet().orEmpty()
+
+    fun setMediaHiddenUntilPlay(context: Context, packageName: String, hidden: Boolean) =
+        editSet(context, MEDIA_HIDDEN_UNTIL_PLAY, packageName, hidden)
+
+    /** Apps that never get a media card. */
+    fun mediaAlwaysHidden(context: Context): Set<String> =
+        prefs(context).getStringSet(MEDIA_ALWAYS_HIDDEN, null)?.toSet().orEmpty()
+
+    fun setMediaAlwaysHidden(context: Context, packageName: String, hidden: Boolean) =
+        editSet(context, MEDIA_ALWAYS_HIDDEN, packageName, hidden)
+
+    /** A player paused this long is hidden until it plays again; 0 never hides it. */
+    fun mediaAutoHideMinutes(context: Context): Int =
+        prefs(context).getInt(MEDIA_AUTO_HIDE_MINUTES, 60).takeIf { it in MEDIA_AUTO_HIDE_CHOICES } ?: 60
+
+    private fun editSet(context: Context, key: String, value: String, add: Boolean) {
+        val current = prefs(context).getStringSet(key, null)?.toMutableSet() ?: mutableSetOf()
+        if (add) current += value else current -= value
+        prefs(context).edit().putStringSet(key, current).apply()
+    }
+
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 

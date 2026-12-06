@@ -391,6 +391,8 @@ fun PixelMediaCard(
                     .pointerInput(media.duration) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                            down.consume()
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             isSeeking = true
                             seekFraction = (down.position.x / w).coerceIn(0f, 1f)

@@ -145,6 +145,8 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 }
             }
             Divider()
+            MediaHidingSettings()
+            Divider()
             var shadeBlur by remember { mutableIntStateOf(PlusSettings.backdropBlur(context)) }
             SliderRow(
                 "Background blur",
@@ -231,6 +233,90 @@ fun PopupBlurSetting() {
     ) {
         blur = it
         PlusSettings.put(context, PlusSettings.POPUP_BLUR, it)
+    }
+}
+
+/**
+ * Hiding players: swipe the media card (or long-press it -> Hide) and it stays away until that
+ * app plays again. Here: the auto-hide time for paused players, and the hidden apps to show again.
+ */
+@Composable
+private fun MediaHidingSettings() {
+    val context = LocalContext.current
+    var autoHide by remember { mutableIntStateOf(PlusSettings.mediaAutoHideMinutes(context)) }
+    Text("Hide paused media after", style = MaterialTheme.typography.titleSmall)
+    Text(
+        if (autoHide == 0) "Never: a paused player keeps its card until you swipe it away"
+        else "A player paused this long leaves the shade; it comes back when it plays again. Swipe the card (or long-press it) to hide it right away.",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Row(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        PlusSettings.MEDIA_AUTO_HIDE_CHOICES.forEach { minutes ->
+            androidx.compose.material3.FilterChip(
+                selected = autoHide == minutes,
+                onClick = {
+                    autoHide = minutes
+                    PlusSettings.put(context, PlusSettings.MEDIA_AUTO_HIDE_MINUTES, minutes)
+                },
+                label = {
+                    Text(
+                        when {
+                            minutes == 0 -> "Never"
+                            minutes < 60 -> "$minutes min"
+                            else -> "${minutes / 60} h"
+                        },
+                    )
+                },
+            )
+        }
+    }
+
+    var always by remember { mutableStateOf(PlusSettings.mediaAlwaysHidden(context)) }
+    var untilPlay by remember { mutableStateOf(PlusSettings.mediaHiddenUntilPlay(context)) }
+    Divider()
+    Text("Hidden media players", style = MaterialTheme.typography.titleSmall)
+    if (always.isEmpty() && untilPlay.isEmpty()) {
+        Text(
+            "None. Long-press the media card and pick \"Always hide\" to keep an app's player out of the shade.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    always.sorted().forEach { pkg ->
+        HiddenPlayerRow(pkg, "Always hidden") {
+            PlusSettings.setMediaAlwaysHidden(context, pkg, false)
+            always = PlusSettings.mediaAlwaysHidden(context)
+        }
+    }
+    (untilPlay - always).sorted().forEach { pkg ->
+        HiddenPlayerRow(pkg, "Hidden until it plays again") {
+            PlusSettings.setMediaHiddenUntilPlay(context, pkg, false)
+            untilPlay = PlusSettings.mediaHiddenUntilPlay(context)
+        }
+    }
+}
+
+@Composable
+private fun HiddenPlayerRow(packageName: String, subtitle: String, onShow: () -> Unit) {
+    val context = LocalContext.current
+    val label = remember(packageName) {
+        try {
+            val pm = context.packageManager
+            pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+        } catch (_: Exception) {
+            packageName
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        Column(Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.bodyMedium)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.material3.TextButton(onClick = onShow) { Text("Show") }
     }
 }
 

@@ -26,6 +26,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -427,6 +428,8 @@ fun OneUi9PillScrubber(
                 .pointerInput(media.duration) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                        down.consume()
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         isSeeking = true
                         seekFraction = (down.position.x / w).coerceIn(0f, 1f)
@@ -566,6 +569,8 @@ fun OneUi9InlineVolumeSlider(
                 .pointerInput(maxVol) {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
+                        // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                        down.consume()
                         val w = size.width.toFloat().coerceAtLeast(1f)
                         isDragging = true
                         val newVol = ((down.position.x / w).coerceIn(0f, 1f) * maxVol).roundToInt()
@@ -1488,6 +1493,8 @@ fun NothingMediaCard(
                             .pointerInput(media.duration) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
+                                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                                    down.consume()
                                     val w = size.width.toFloat().coerceAtLeast(1f)
                                     isSeeking = true
                                     seekFraction = (down.position.x / w).coerceIn(0f, 1f)
@@ -1863,6 +1870,8 @@ fun CyberpunkMediaCard(
                             .pointerInput(media.duration) {
                                 awaitEachGesture {
                                     val down = awaitFirstDown(requireUnconsumed = false)
+                                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                                    down.consume()
                                     val w = size.width.toFloat().coerceAtLeast(1f)
                                     isSeeking = true
                                     seekFraction = (down.position.x / w).coerceIn(0f, 1f)
@@ -2171,15 +2180,19 @@ fun MediaCard(
     mediaCollapsed: Boolean = false,
     onToggleCollapse: () -> Unit = {},
     onOpenApp: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val theme = LocalShadeTheme.current
-    // Tapping the card anywhere that isn't a control opens the player, like the system shade.
-    // Buttons, the scrubber and the output chip handle their own touches first.
-    val modifier = if (onOpenApp == null) modifier else modifier.clickable(
+    // Tapping the card anywhere that isn't a control opens the player, like the system shade;
+    // a long-press opens the hide menu. Buttons, the scrubber and the output chip handle their
+    // own touches first.
+    val modifier = if (onOpenApp == null && onLongPress == null) modifier else modifier.combinedClickable(
         interactionSource = null,
         indication = null,
         onClickLabel = "Open app",
-        onClick = onOpenApp,
+        onLongClickLabel = "Hide options",
+        onLongClick = onLongPress,
+        onClick = onOpenApp ?: {},
     )
     when (theme) {
         is ShadeTheme.Pixel -> {

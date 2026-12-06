@@ -91,6 +91,8 @@ data class ShadeState(
     val dismissedHistory: List<com.supershade.domain.notification.DismissedNotificationRecord> = emptyList(),
     val pinnedKeys: Set<String> = emptySet(),
     val lastDismissedNotification: ShadeNotification? = null,
+    /** Package of the media player just hidden from the shade, for the Undo pill. */
+    val lastHiddenMediaPackage: String? = null,
     val snoozedRecords: List<com.supershade.domain.notification.SnoozeRecord> = emptyList(),
     val classificationMode: com.supershade.settings.ClassificationMode = com.supershade.settings.ClassificationMode.ONE_UI,
     val showCategoryBar: Boolean = true,

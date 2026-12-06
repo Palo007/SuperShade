@@ -52,12 +52,35 @@ fun NotificationUndoBar(
     onUndo: () -> Unit,
     onClearUndo: () -> Unit,
     modifier: Modifier = Modifier,
+) = UndoPill(lastDismissed?.packageName, "dismissed", "DISMISSED", onUndo, onClearUndo, modifier, timerKey = lastDismissed)
+
+/** The same pill for a media player hidden from the shade ("YouTube hidden · Undo"). */
+@Composable
+fun MediaHiddenUndoBar(
+    hiddenPackage: String?,
+    onUndo: () -> Unit,
+    onClearUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+) = UndoPill(hiddenPackage, "hidden", "HIDDEN", onUndo, onClearUndo, modifier)
+
+/** Shows "<app> <verb> · Undo" while [packageName] is set, and clears itself after 3.5 s. */
+@Composable
+private fun UndoPill(
+    packageName: String?,
+    verb: String,
+    cyberVerb: String,
+    onUndo: () -> Unit,
+    onClearUndo: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** Restarts the 3.5 s timer when it changes (e.g. a second notification from the same app). */
+    timerKey: Any? = packageName,
 ) {
+    val lastDismissed = packageName
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { com.supershade.haptics.SuperHaptics(context) }
     val theme = LocalShadeTheme.current
 
-    LaunchedEffect(lastDismissed) {
+    LaunchedEffect(timerKey) {
         if (lastDismissed != null) {
             delay(3500L)
             onClearUndo()
@@ -71,12 +94,12 @@ fun NotificationUndoBar(
         modifier = modifier,
     ) {
         if (lastDismissed != null) {
-            val appName = remember(lastDismissed.packageName) {
+            val appName = remember(lastDismissed) {
                 try {
-                    val info = context.packageManager.getApplicationInfo(lastDismissed.packageName, 0)
+                    val info = context.packageManager.getApplicationInfo(lastDismissed, 0)
                     context.packageManager.getApplicationLabel(info).toString()
                 } catch (_: Exception) {
-                    lastDismissed.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+                    lastDismissed.substringAfterLast('.').replaceFirstChar { it.uppercase() }
                 }
             }
 
@@ -118,9 +141,9 @@ fun NotificationUndoBar(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = if (theme is ShadeTheme.Cyberpunk) "[DISMISSED // ${appName.uppercase()}]"
-                                   else if (theme is ShadeTheme.Nothing) "${appName.uppercase()} DISMISSED"
-                                   else "$appName dismissed",
+                            text = if (theme is ShadeTheme.Cyberpunk) "[$cyberVerb // ${appName.uppercase()}]"
+                                   else if (theme is ShadeTheme.Nothing) "${appName.uppercase()} $cyberVerb"
+                                   else "$appName $verb",
                             style = MaterialTheme.typography.bodyMedium.copy(
                                 fontWeight = FontWeight.SemiBold,
                                 fontFamily = if (theme is ShadeTheme.Cyberpunk) FontFamily.Monospace else FontFamily.Default,
