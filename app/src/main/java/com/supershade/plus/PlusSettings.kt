@@ -38,6 +38,7 @@ object PlusSettings {
     const val MINIMAL_SLIDERS = "minimal_sliders"
     const val ONEUI_VERTICAL_SLIDERS = "oneui_vertical_sliders"
     const val ONEUI_CATEGORY_TABS = "oneui_category_tabs"
+    const val TILE_CASCADE = "tile_cascade"
 
     const val MEDIA_CARD = "media_card_mode"
     const val MEDIA_CARD_FULL = "full"
@@ -91,6 +92,9 @@ object PlusSettings {
 
     /** One UI 9's volume slider stands alone: the sound-mode pad beside it goes (the Sound tile has that). */
     fun minimalSliders(context: Context) = prefs(context).getBoolean(MINIMAL_SLIDERS, true)
+
+    /** The quick panel's tiles and sliders arrive one after another as the shade opens. */
+    fun tileCascade(context: Context) = prefs(context).getBoolean(TILE_CASCADE, true)
 
     /** One UI 8.5 quick panel with tall vertical sliders on the left and wide pills on the right. */
     fun oneUiVerticalSliders(context: Context) = prefs(context).getBoolean(ONEUI_VERTICAL_SLIDERS, false)

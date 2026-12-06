@@ -1,5 +1,6 @@
 package com.supershade.ui.shade
 
+import com.supershade.plus.staggerIn
 import android.content.Intent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -129,8 +130,14 @@ fun QuickSettingsGrid(
     onTileLongClick: ((TileDefinition) -> Unit)? = null,
     deviceControlMode: DeviceControlMode = DeviceControlMode.SHOW_WHEN_EXPANDED,
     onRestoreDeviceControl: () -> Unit = {},
+    /**
+     * Plus "Vertical sliders": the tall brightness and volume sliders, drawn left of up to four wide
+     * cards (Wi-Fi, Bluetooth, then airplane, hotspot, mobile data, flashlight). Null: the usual layout.
+     */
+    verticalSliders: (@Composable (Modifier) -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val cascade = remember { com.supershade.plus.PlusSettings.tileCascade(context) }
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
     val colCount = tileColumns.count
     // Wide connectivity cards show when expanded, and in edit mode too, so the editor
@@ -142,7 +149,17 @@ fun QuickSettingsGrid(
     val hotspotTile = if (showOneUiIslandCards) tiles.firstOrNull { it.id == "hotspot" || it.id.contains("tether") } else null
     val hasCluster = wifiTile != null && btTile != null
 
-    val clusterIds = if (hasCluster) setOfNotNull(wifiTile.id, btTile.id, airplaneTile?.id, hotspotTile?.id) else emptySet()
+    // Plus: the vertical-sliders layout (not while editing, so the editor keeps the usual cards).
+    val verticalCards = if (verticalSliders != null && hasCluster && !isEditing) {
+        val extras = listOf(listOf("airplane"), listOf("hotspot"), listOf("cell", "cellular", "mobile_data", "data"), listOf("flashlight", "torch"))
+            .mapNotNull { ids -> tiles.firstOrNull { it.id in ids || (ids[0] == "hotspot" && it.id.contains("tether")) } }
+        (listOf(wifiTile, btTile) + extras).distinctBy { it.id }.take(4)
+    } else null
+    val clusterIds = when {
+        verticalCards != null -> verticalCards.map { it.id }.toSet()
+        hasCluster -> setOfNotNull(wifiTile.id, btTile.id, airplaneTile?.id, hotspotTile?.id)
+        else -> emptySet()
+    }
     val displayedTiles = when {
         isEditing  -> tiles.filter { it.id !in clusterIds }
         hasCluster -> tiles.filter { it.id !in clusterIds }.take(colCount * 2)
@@ -251,7 +268,29 @@ fun QuickSettingsGrid(
                     modifier = Modifier.padding(horizontal = 4.dp),
                 )
             }
-            if (wifiTile != null && btTile != null) {
+            if (verticalCards != null && verticalSliders != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().height(288.dp).cascadeIn(cascade, 2),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    verticalSliders(Modifier)
+                    Column(
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        verticalCards.forEach { tile ->
+                            ConnectivityWideCard(
+                                tile = tile,
+                                theme = theme,
+                                tileShape = tileShape,
+                                onClick = { onTileClick(tile) },
+                                onLongClick = onTileLongClick?.let { cb -> { cb(tile) } },
+                                modifier = Modifier.fillMaxWidth(),
+                            )
+                        }
+                    }
+                }
+            } else if (wifiTile != null && btTile != null) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -268,7 +307,7 @@ fun QuickSettingsGrid(
                             onClick = { if (!isEditing) onTileClick(wifiTile) },
                             onLongClick = onTileLongClick?.let { cb -> { cb(wifiTile) } },
                             onRemove = if (isEditing) { { onRemoveTile(wifiTile.id) } } else null,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).cascadeIn(cascade, 2),
                         )
                         ConnectivityWideCard(
                             tile = btTile,
@@ -277,7 +316,7 @@ fun QuickSettingsGrid(
                             onClick = { if (!isEditing) onTileClick(btTile) },
                             onLongClick = onTileLongClick?.let { cb -> { cb(btTile) } },
                             onRemove = if (isEditing) { { onRemoveTile(btTile.id) } } else null,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).cascadeIn(cascade, 3),
                         )
                     }
 
@@ -294,7 +333,7 @@ fun QuickSettingsGrid(
                                 onClick = { if (!isEditing) onTileClick(airplaneTile) },
                                 onLongClick = onTileLongClick?.let { cb -> { cb(airplaneTile) } },
                             onRemove = if (isEditing) { { onRemoveTile(airplaneTile.id) } } else null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).cascadeIn(cascade, 4),
                             )
                             ConnectivityWideCard(
                                 tile = hotspotTile,
@@ -303,7 +342,7 @@ fun QuickSettingsGrid(
                                 onClick = { if (!isEditing) onTileClick(hotspotTile) },
                                 onLongClick = onTileLongClick?.let { cb -> { cb(hotspotTile) } },
                             onRemove = if (isEditing) { { onRemoveTile(hotspotTile.id) } } else null,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).cascadeIn(cascade, 5),
                             )
                         }
                     } else if (airplaneTile != null || hotspotTile != null) {
@@ -319,7 +358,7 @@ fun QuickSettingsGrid(
                                 onClick = { if (!isEditing) onTileClick(secondary) },
                                 onLongClick = onTileLongClick?.let { cb -> { cb(secondary) } },
                             onRemove = if (isEditing) { { onRemoveTile(secondary.id) } } else null,
-                                modifier = Modifier.fillMaxWidth(),
+                                modifier = Modifier.fillMaxWidth().cascadeIn(cascade, 4),
                             )
                         }
                     }
@@ -344,13 +383,14 @@ fun QuickSettingsGrid(
                     onRemoveTile = onRemoveTile,
                 )
             } else {
-                displayedTiles.chunked(colCount).forEach { rowTiles ->
+                displayedTiles.chunked(colCount).forEachIndexed { rowIdx, rowTiles ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(if (colCount >= 5) 6.dp else 8.dp),
                     ) {
-                        rowTiles.forEach { tile ->
-                            Box(modifier = Modifier.weight(1f)) {
+                        rowTiles.forEachIndexed { colIdx, tile ->
+                            // Plus: the tiles arrive one after another (Settings → Plus).
+                            Box(modifier = Modifier.weight(1f).cascadeIn(cascade, 6 + rowIdx + colIdx)) {
                                 TileCard(
                                     tile = tile,
                                     theme = theme,
@@ -1070,3 +1110,8 @@ private fun ConnectivityWideCardBody(
         }
     }
 }
+
+/** [com.supershade.plus.staggerIn] when the cascade is on; nothing otherwise. */
+@Composable
+private fun Modifier.cascadeIn(enabled: Boolean, index: Int): Modifier =
+    if (enabled) this.then(Modifier.staggerIn(index)) else this

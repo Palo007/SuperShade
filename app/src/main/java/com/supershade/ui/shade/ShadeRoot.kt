@@ -165,6 +165,10 @@ fun ShadeRoot(
     // Plus: which parts are on, the active apps list (and its sheet), and the colour of the
     // playing song for the ambient glow.
     val plusAmbient = remember { com.supershade.plus.PlusSettings.ambientGlow(context) }
+    // Plus: "Vertical sliders" (One UI): tall brightness + volume beside the wide cards.
+    val plusVertical = remember { com.supershade.plus.PlusSettings.oneUiVerticalSliders(context) }
+    val hasWifiAndBt = state.tiles.any { it.id == "wifi" || it.id == "internet" } &&
+        state.tiles.any { it.id == "bt" || it.id == "bluetooth" }
     val plusSpacing = remember { com.supershade.plus.ShadeSpacing.init(context); com.supershade.plus.ShadeSpacing.factor.floatValue }
     val plusPrivacy = remember { com.supershade.plus.PlusSettings.privacyChips(context) }
     val plusActiveApps = remember { com.supershade.plus.PlusSettings.activeApps(context) }
@@ -939,6 +943,8 @@ fun ShadeRoot(
                                     }
                                 } else {
                                     // ── One UI Layout in Together Mode ──
+                                    val verticalTogether = plusVertical && state.theme == ShadeTheme.OneUI &&
+                                        state.showWideCards && isQsExpanded && !isEditingTiles && hasWifiAndBt
                                     // Compact QS row (always visible at top, draggable to expand/collapse with spring physics)
                                     Box(
                                         modifier = Modifier
@@ -967,6 +973,15 @@ fun ShadeRoot(
                                             tileColumns = state.tileColumns,
                                             showWideCards = isQsExpanded && state.showWideCards,
                                             isEditing = isEditingTiles,
+                                            verticalSliders = if (verticalTogether) { m ->
+                                                com.supershade.plus.VerticalSliderPair(
+                                                    brightness = state.brightness,
+                                                    onBrightnessChange = { viewModel.setBrightness(it) },
+                                                    onOpenVolumeMixer = { viewModel.openSoundModeDetail() },
+                                                    onLeftShade = onDismiss,
+                                                    modifier = m,
+                                                )
+                                            } else null,
                                             onToggleEdit = { isEditingTiles = !isEditingTiles },
                                             onMoveTile = { from, to -> viewModel.moveTile(from, to) },
                                             onRemoveTile = { viewModel.removeTile(it) },
@@ -997,7 +1012,8 @@ fun ShadeRoot(
                                     // Tactile Sliders Island in Together mode:
                                     // Brightness slider is always accessible at top (matching One UI compact quick panel);
                                     // Volume slider expands smoothly when QS is expanded.
-                                    Surface(
+                                    // Plus: with vertical sliders on, the tall ones beside the cards replace it.
+                                    if (!verticalTogether) Surface(
                                         shape = shapeScheme.container,
                                         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
                                         border = getCardBorder(),
@@ -1268,6 +1284,8 @@ fun ShadeRoot(
                                         }
                                     }
                                     } else {
+                                        val verticalSeparate = plusVertical && state.theme == ShadeTheme.OneUI &&
+                                            state.showWideCards && !isEditingTiles && hasWifiAndBt
                                         QuickSettingsGrid(
                                             tiles = state.tiles,
                                             theme = state.theme,
@@ -1278,6 +1296,15 @@ fun ShadeRoot(
                                             tileColumns = state.tileColumns,
                                             showWideCards = state.showWideCards,
                                             isEditing = isEditingTiles,
+                                            verticalSliders = if (verticalSeparate) { m ->
+                                                com.supershade.plus.VerticalSliderPair(
+                                                    brightness = state.brightness,
+                                                    onBrightnessChange = { viewModel.setBrightness(it) },
+                                                    onOpenVolumeMixer = { viewModel.openSoundModeDetail() },
+                                                    onLeftShade = onDismiss,
+                                                    modifier = m,
+                                                )
+                                            } else null,
                                             onToggleEdit = { isEditingTiles = !isEditingTiles },
                                             onMoveTile = { from, to -> viewModel.moveTile(from, to) },
                                             onRemoveTile = { viewModel.removeTile(it) },
@@ -1301,7 +1328,8 @@ fun ShadeRoot(
                                         }
 
                                         // Full tactile sliders island (Brightness & Volume)
-                                        Surface(
+                                        // Plus: with vertical sliders on, the tall ones beside the cards replace it.
+                                        if (!verticalSeparate) Surface(
                                             shape = shapeScheme.container,
                                             color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = 0.55f),
                                             border = getCardBorder(),

@@ -200,6 +200,36 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 glow = it
                 PlusSettings.put(context, PlusSettings.AMBIENT_GLOW, it)
             }
+            Divider()
+            var cascade by remember { mutableStateOf(PlusSettings.tileCascade(context)) }
+            SwitchRow(
+                "Tiles arrive one by one",
+                "As the shade opens, the quick tiles and sliders fade in one after another instead of all at once.",
+                cascade,
+            ) {
+                cascade = it
+                PlusSettings.put(context, PlusSettings.TILE_CASCADE, it)
+            }
+            Divider()
+            var minimal by remember { mutableStateOf(PlusSettings.minimalSliders(context)) }
+            SwitchRow(
+                "Minimal volume slider",
+                "One UI style only: as in One UI 9, the volume slider stands alone, without the mixer button beside it. A long press on the speaker icon still opens the mixer.",
+                minimal,
+            ) {
+                minimal = it
+                PlusSettings.put(context, PlusSettings.MINIMAL_SLIDERS, it)
+            }
+            Divider()
+            var vertical by remember { mutableStateOf(PlusSettings.oneUiVerticalSliders(context)) }
+            SwitchRow(
+                "Vertical sliders (One UI 8.5)",
+                "One UI style only: brightness and volume as two tall sliders on the left of the quick panel, with the wide Wi-Fi, Bluetooth and other cards on the right. Needs Prominent Connectivity Pills on. Applies the next time the shade opens.",
+                vertical,
+            ) {
+                vertical = it
+                PlusSettings.put(context, PlusSettings.ONEUI_VERTICAL_SLIDERS, it)
+            }
         }
         PlusCard("Status") {
             var privacy by remember { mutableStateOf(PlusSettings.privacyChips(context)) }

@@ -409,7 +409,11 @@ fun VolumeSlider(
             }
         }
 
-        // Volume Panel / Sound settings button
+        // Volume Panel / Sound settings button.
+        // Plus: One UI 9's slider stands alone (Settings → Plus → Minimal volume slider); a long
+        // press on the speaker icon still opens the mixer.
+        val minimalPref = remember { com.supershade.plus.PlusSettings.minimalSliders(context) }
+        if (!(shadeTheme is ShadeTheme.OneUI && minimalPref)) {
         val mixerBorder = getCardBorder(alpha = 0.35f)
         IconButton(
             onClick = { openVolumePanel() },
@@ -429,6 +433,7 @@ fun VolumeSlider(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
                 modifier = Modifier.size(20.dp),
             )
+        }
         }
     }
 }
