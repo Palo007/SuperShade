@@ -305,6 +305,8 @@ fun PixelMediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
+                // Plus: the player's own like / shuffle buttons.
+                com.supershade.plus.MediaExtrasStart(18.dp, MaterialTheme.colorScheme.onSurface)
                 if (media.isRecording) {
                     if (media.customStopAction != null) {
                         IconButton(
@@ -375,6 +377,7 @@ fun PixelMediaCard(
                         )
                     }
                 }
+                com.supershade.plus.MediaExtrasEnd(18.dp, MaterialTheme.colorScheme.onSurface)
                 }
             }
 

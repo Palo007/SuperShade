@@ -18,6 +18,10 @@ class MediaRepository(private val context: Context) {
     private val _media = MutableStateFlow<MediaState?>(null)
     val media: StateFlow<MediaState?> = _media.asStateFlow()
 
+    /** Plus: bumps on every playback/metadata callback so the player's extra buttons (heart state, icons) re-read, even when [media] compares equal. */
+    private val _extrasTick = MutableStateFlow(0)
+    val extrasTick: StateFlow<Int> = _extrasTick.asStateFlow()
+
     private val sessionManager: MediaSessionManager =
         context.getSystemService(MediaSessionManager::class.java)
 
@@ -66,6 +70,13 @@ class MediaRepository(private val context: Context) {
     fun skipNext() { activeController?.transportControls?.skipToNext() }
     fun skipPrevious() { activeController?.transportControls?.skipToPrevious() }
     fun seekTo(positionMs: Long) { activeController?.transportControls?.seekTo(positionMs) }
+    /** Plus: the player's package, and its extra buttons (like, shuffle, repeat) and heart rating. */
+    fun playerPackage(): String? = activeController?.packageName
+    fun customActions(): List<PlaybackState.CustomAction> = activeController?.playbackState?.customActions.orEmpty()
+    fun sendCustomAction(action: PlaybackState.CustomAction) { activeController?.transportControls?.sendCustomAction(action, null) }
+    fun ratingType(): Int = activeController?.ratingType ?: android.media.Rating.RATING_NONE
+    fun liked(): Boolean? = activeController?.metadata?.getRating(MediaMetadata.METADATA_KEY_USER_RATING)?.takeIf { it.isRated }?.hasHeart()
+    fun setHeart(on: Boolean) { activeController?.transportControls?.setRating(android.media.Rating.newHeartRating(on)) }
 
     fun dispose() {
         activeController?.unregisterCallback(controllerCallback)
@@ -98,6 +109,7 @@ class MediaRepository(private val context: Context) {
     private fun updateFromActive() = updateFromController(activeController)
 
     private fun updateFromController(controller: MediaController?) {
+        _extrasTick.value++
         val meta = controller?.metadata
         val newArt = meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
             ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)

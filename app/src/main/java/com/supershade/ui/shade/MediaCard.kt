@@ -1137,6 +1137,7 @@ fun OneUi9MediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
+                    com.supershade.plus.MediaExtrasStart(22.dp, Color.White.copy(alpha = 0.88f)) // Plus: the player's own like / shuffle / repeat buttons
                     if (media.isRecording) {
                         if (media.customStopAction != null) {
                             IconButton(
@@ -1247,6 +1248,7 @@ fun OneUi9MediaCard(
                             )
                         }
                     }
+                    com.supershade.plus.MediaExtrasEnd(22.dp, Color.White.copy(alpha = 0.88f)) // Plus: the player's own like / shuffle / repeat buttons
                 }
             }
         }
@@ -1572,6 +1574,7 @@ fun NothingMediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
+                    com.supershade.plus.MediaExtrasStart(20.dp, Color.White.copy(alpha = 0.85f)) // Plus: the player's own like / shuffle / repeat buttons
                     IconButton(
                         onClick = {
                             onSkipPrevious()
@@ -1620,6 +1623,7 @@ fun NothingMediaCard(
                             modifier = Modifier.size(24.dp),
                         )
                     }
+                    com.supershade.plus.MediaExtrasEnd(20.dp, Color.White.copy(alpha = 0.85f)) // Plus: the player's own like / shuffle / repeat buttons
                 }
             }
         }
@@ -1941,6 +1945,7 @@ fun CyberpunkMediaCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
+                    com.supershade.plus.MediaExtrasStart(20.dp, Color(0xFF00F0FF)) // Plus: the player's own like / shuffle / repeat buttons
                     Surface(
                         onClick = {
                             onSkipPrevious()
@@ -1999,6 +2004,7 @@ fun CyberpunkMediaCard(
                             )
                         }
                     }
+                    com.supershade.plus.MediaExtrasEnd(20.dp, Color(0xFF00F0FF)) // Plus: the player's own like / shuffle / repeat buttons
                 }
             }
         }
@@ -2117,6 +2123,7 @@ fun PureMaterialMediaCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceEvenly,
             ) {
+                com.supershade.plus.MediaExtrasStart(20.dp, MaterialTheme.colorScheme.onSurface) // Plus: the player's own like / shuffle / repeat buttons
                 IconButton(onClick = onSkipPrevious) {
                     Icon(Icons.Default.SkipPrevious, contentDescription = "Previous")
                 }
@@ -2141,6 +2148,7 @@ fun PureMaterialMediaCard(
                 IconButton(onClick = onSkipNext) {
                     Icon(Icons.Default.SkipNext, contentDescription = "Next")
                 }
+                com.supershade.plus.MediaExtrasEnd(20.dp, MaterialTheme.colorScheme.onSurface) // Plus: the player's own like / shuffle / repeat buttons
             }
         }
     }
