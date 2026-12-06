@@ -191,12 +191,22 @@ class HeadsUpOverlay(
     // Cached so the first frame of a popup already has the right look (no flash of the default).
     @Volatile private var popupStyle = PopupStyle.MATCH_THEME
     @Volatile private var popupOpacity = 0.9f
+
+    /**
+     * Whether SuperShade is switched on. The accessibility service outlives the on/off switch, so
+     * without this a pop-up still came up for every notification while SuperShade was off.
+     */
+    @Volatile private var active = true
     private val prefsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
 
     init {
         settings?.let { s ->
             s.popupStyle.onEach { popupStyle = it }.launchIn(prefsScope)
             s.popupOpacity.onEach { popupOpacity = it }.launchIn(prefsScope)
+            s.isActive.onEach { on ->
+                active = on
+                if (!on) handler.post { dismissCurrent() }
+            }.launchIn(prefsScope)
         }
     }
 
@@ -254,6 +264,7 @@ class HeadsUpOverlay(
      */
     fun show(notification: ShadeNotification, autoDismissMs: Long = 4_500L) {
         handler.post {
+            if (!active) return@post
             val nowMs = android.os.SystemClock.uptimeMillis()
             if (notification.key == lastShownKey && nowMs - lastShownAtMs < 1_200L) return@post
             lastShownKey = notification.key
@@ -388,6 +399,7 @@ class HeadsUpOverlay(
         mediaFlow: kotlinx.coroutines.flow.StateFlow<MediaState?>? = null,
     ) {
         handler.post {
+            if (!active) return@post
             dismissCurrent()
             applyPopupWindowStyle(popupStyle)
             mediaPopupShowing = true
