@@ -136,10 +136,35 @@ fun ShadeRoot(
     val state by viewModel.state.collectAsStateWithLifecycle()
     var isEditingTiles by remember { mutableStateOf(false) }
     val isQsExpanded = state.isQsExpanded || isEditingTiles
-    var mediaCollapsed by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    // Plus: the media card's size is kept (Settings → Plus → Media card in the shade); the arrow
+    // switches it between full and compact, and "hidden" leaves it out of the shade.
+    val mediaModeContext = LocalContext.current
+    var mediaMode by remember { mutableStateOf(com.supershade.plus.PlusSettings.mediaCardMode(mediaModeContext)) }
+    val mediaCollapsed = mediaMode == com.supershade.plus.PlusSettings.MEDIA_CARD_COMPACT
+    fun toggleMediaCollapse() {
+        mediaMode = if (mediaCollapsed) com.supershade.plus.PlusSettings.MEDIA_CARD_FULL
+        else com.supershade.plus.PlusSettings.MEDIA_CARD_COMPACT
+        com.supershade.plus.PlusSettings.put(mediaModeContext, com.supershade.plus.PlusSettings.MEDIA_CARD, mediaMode)
+    }
+    val shadeMedia = if (mediaMode == com.supershade.plus.PlusSettings.MEDIA_CARD_HIDDEN) null else state.media
 
     val context = LocalContext.current
     var showPowerMenu by remember { mutableStateOf(false) }
+
+    // Plus: which parts are on, the active apps list (and its sheet), and the colour of the
+    // playing song for the ambient glow.
+    val plusAmbient = remember { com.supershade.plus.PlusSettings.ambientGlow(context) }
+    val plusPrivacy = remember { com.supershade.plus.PlusSettings.privacyChips(context) }
+    val plusActiveApps = remember { com.supershade.plus.PlusSettings.activeApps(context) }
+    var showActiveApps by remember { mutableStateOf(false) }
+    val activeApps = com.supershade.plus.rememberActiveApps(
+        foregroundPackages = { viewModel.foregroundServicePackages() },
+        canRunPrivileged = { viewModel.canRunPrivileged },
+        shellOutput = { cmd -> viewModel.shellOutput(*cmd) },
+        shell = { cmd -> viewModel.shell(*cmd) },
+        enabled = plusActiveApps,
+    )
+    val ambientTint = remember(state.media?.albumArt) { com.supershade.plus.albumTint(state.media?.albumArt) }
 
     val categoryCounts by remember {
         derivedStateOf {
@@ -208,6 +233,11 @@ fun ShadeRoot(
     // Starts hidden: a pull or the slide-in brings it down. Starting at 0 drew one frame of the
     // fully open shade before a pull took over, which looked like a jump.
     val dragOffset = remember { Animatable(-screenHeightPx) }
+    // Plus: the blur behind the shade follows the panel up (the window manager reads this), so it is gone when the panel is.
+    LaunchedEffect(dragOffset, screenHeightPx) {
+        androidx.compose.runtime.snapshotFlow { (-dragOffset.value / screenHeightPx).coerceIn(0f, 1f) }
+            .collect { com.supershade.plus.ShadeDragLink.fraction.value = it }
+    }
     val dismissThresholdPx = with(density) { 96.dp.toPx() }
     val velocityThresholdPxPerSec = with(density) { 850.dp.toPx() }
     val maxHorizontalPanPx = with(density) { 60.dp.toPx() }
@@ -412,7 +442,10 @@ fun ShadeRoot(
     val backdropTheme = state.backdropTheme
 
     BackHandler(enabled = state.isOpen) {
-        if (showPowerMenu) {
+        if (showActiveApps) {
+            haptics.sheetDetent()
+            showActiveApps = false
+        } else if (showPowerMenu) {
             haptics.sheetDetent()
             showPowerMenu = false
         } else if (state.isHistorySheetOpen) {
@@ -441,7 +474,8 @@ fun ShadeRoot(
         LocalShadeShapeScheme provides shapeScheme,
         LocalBackdropTheme provides backdropTheme,
     ) {
-        themeWrapper {
+        // Plus: Liquid Glass turns the cards to glass inside the theme.
+        themeWrapper { com.supershade.plus.LiquidGlass(backdropTheme == BackdropTheme.LIQUID_GLASS) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Dimmer scrim — tapping it dismisses the shade.
                 // In AOSP/OneUI, scrim smoothly fades out in real time as the shade is pulled up.
@@ -487,6 +521,14 @@ fun ShadeRoot(
                         }
                         isAmoled -> Color(0xFF05070A).copy(alpha = opacity)
                         else -> MaterialTheme.colorScheme.surface.copy(alpha = opacity)
+                    }
+                    // Plus: Liquid Glass keeps the panel itself thin (a touch denser at the top), so
+                    // the blur shows through; it goes dense where the window blur isn't available.
+                    val blurOn by com.supershade.plus.BlurSupport.enabled.collectAsStateWithLifecycle()
+                    val panelBrush: Brush = if (backdropTheme == BackdropTheme.LIQUID_GLASS && opacity < 0.99f && !isAmoled) {
+                        com.supershade.plus.glassPanelBrush(MaterialTheme.colorScheme.surface, opacity, blurOn)
+                    } else {
+                        androidx.compose.ui.graphics.SolidColor(glassBackdrop)
                     }
                     val isTogether = state.splitGestureMode.isTogether
                     val isCombined = isTogether ||
@@ -659,9 +701,13 @@ fun ShadeRoot(
                                 scaleY = panelScale
                                 transformOrigin = TransformOrigin(0.5f, 0f)
                             }
-                            .background(glassBackdrop),
+                            .background(panelBrush),
                     )
  {
+                        // Plus: soft drifting colour behind everything, so a dark background has depth.
+                        if (plusAmbient && opacity < 0.99f && !isAmoled) {
+                            com.supershade.plus.AmbientGlow(tint = ambientTint)
+                        }
                         if (backdropTheme == BackdropTheme.LIQUID_GLASS) {
                             Box(
                                 modifier = Modifier
@@ -746,6 +792,15 @@ fun ShadeRoot(
                             }
                         }
 
+                        // Plus: what is in use (camera, microphone) and the active apps button, under the header.
+                        if (plusPrivacy || plusActiveApps) {
+                            com.supershade.plus.PlusStatusStrip(
+                                apps = activeApps,
+                                onOpenActiveApps = { showActiveApps = true },
+                                showPrivacy = plusPrivacy,
+                            )
+                        }
+
                         // Active View Content
                         // TOGETHER mode: single unified vertical feed (One UI 8/9 style)
                         // Separate modes: fluid horizontal panel slide
@@ -797,7 +852,7 @@ fun ShadeRoot(
                                         onBrightnessChange = { viewModel.setBrightness(it) },
                                     )
 
-                                    state.media?.let { media ->
+                                    shadeMedia?.let { media ->
                                         PixelMediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -805,7 +860,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
                                             )
                                     }
@@ -904,7 +959,7 @@ fun ShadeRoot(
                                     }
 
                                     // Media card
-                                    state.media?.let { media ->
+                                    shadeMedia?.let { media ->
                                         MediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -912,7 +967,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
                                             )
                                     }
@@ -995,7 +1050,7 @@ fun ShadeRoot(
                                 if (page == 0) {
                                     Column(modifier = Modifier.fillMaxSize()) {
                                         // Media playback card (if active)
-                                    state.media?.let { media ->
+                                    shadeMedia?.let { media ->
                                         if (state.theme == ShadeTheme.Pixel) {
                                             PixelMediaCard(
                                                 media = media,
@@ -1004,7 +1059,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
                                             )
                                         } else {
@@ -1015,7 +1070,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
                                             )
                                         }
@@ -1104,7 +1159,7 @@ fun ShadeRoot(
                                             onBrightnessChange = { viewModel.setBrightness(it) },
                                         )
 
-                                        state.media?.let { media ->
+                                        shadeMedia?.let { media ->
                                             PixelMediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -1112,7 +1167,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 modifier = Modifier.openMediaOnTap { viewModel.openMediaApp() },
                                             )
                                         }
@@ -1179,7 +1234,7 @@ fun ShadeRoot(
                                         }
 
                                         // Media playback card (if active)
-                                        state.media?.let { media ->
+                                        shadeMedia?.let { media ->
                                             MediaCard(
                                                 media = media,
                                                 onPlayPause = { viewModel.mediaPlayPause() },
@@ -1187,7 +1242,7 @@ fun ShadeRoot(
                                                 onSkipPrevious = { viewModel.mediaSkipPrevious() },
                                                 onSeek = { viewModel.mediaSeek(it) },
                                                 mediaCollapsed = mediaCollapsed,
-                                                onToggleCollapse = { mediaCollapsed = !mediaCollapsed },
+                                                onToggleCollapse = { toggleMediaCollapse() },
                                                 onOpenApp = { viewModel.openMediaApp() },
                                             )
                                         }
@@ -1402,6 +1457,22 @@ fun ShadeRoot(
                 }
             }
 
+            // Plus: the active apps list, over the panel
+            AnimatedVisibility(
+                visible = showActiveApps,
+                enter = fadeIn(tween(160)) + scaleIn(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 420f), initialScale = 0.94f),
+                exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.94f),
+            ) {
+                com.supershade.plus.ActiveAppsSheet(
+                    apps = activeApps,
+                    onDismiss = { showActiveApps = false },
+                    onLeftShade = {
+                        showActiveApps = false
+                        onDismiss()
+                    },
+                )
+            }
+
             // Quick Power Menu Dialog (Overlaid on top of shade panel)
             AnimatedVisibility(
                 visible = showPowerMenu,
@@ -1458,7 +1529,7 @@ fun ShadeRoot(
                 snoozedRecords = state.snoozedRecords,
                 onUnsnooze = { viewModel.unsnoozeNotification(it) },
             )
-        }
+        } }
     }
 }
 
