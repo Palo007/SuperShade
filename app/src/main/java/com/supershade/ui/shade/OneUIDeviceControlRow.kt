@@ -208,8 +208,11 @@ fun OneUIDeviceControlRow(
                 onClick = {
                     if (!isEditing) {
                         haptics.lightTap()
-                        launchMediaOutput(context)
-                        onDismissShade()
+                        // Plus: the output panel opens inside the shade, not in Settings.
+                        if (!com.supershade.plus.MediaOutputPanel.show()) {
+                            launchMediaOutput(context)
+                            onDismissShade()
+                        }
                     }
                 },
             )

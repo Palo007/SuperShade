@@ -394,7 +394,8 @@ fun AudioOutputChip(
             leadingIcon = { Icon(Icons.Default.Tune, contentDescription = null, modifier = Modifier.size(18.dp)) },
             onClick = {
                 menuOpen = false
-                openOutputPanel()
+                // Plus: the output panel opens inside the shade; the system's where there's no shade.
+                if (!com.supershade.plus.MediaOutputPanel.show(packageName)) openOutputPanel()
             },
         )
     }

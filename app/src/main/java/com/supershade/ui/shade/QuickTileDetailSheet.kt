@@ -752,12 +752,15 @@ private fun BluetoothDetailContent(
             OutlinedButton(
                 onClick = {
                     haptics.sheetDetent()
-                    try {
-                        val intent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        context.startActivity(intent)
-                    } catch (_: Exception) {}
+                    // Plus: the media output panel opens inside the shade, not in Settings.
+                    if (!com.supershade.plus.MediaOutputPanel.show()) {
+                        try {
+                            val intent = Intent("com.android.settings.panel.action.MEDIA_OUTPUT").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(intent)
+                        } catch (_: Exception) {}
+                    }
                 },
                 shape = RoundedCornerShape(16.dp),
                 modifier = Modifier.weight(1f),

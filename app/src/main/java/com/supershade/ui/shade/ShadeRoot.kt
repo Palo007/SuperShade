@@ -486,7 +486,10 @@ fun ShadeRoot(
     val backdropTheme = state.backdropTheme
 
     BackHandler(enabled = state.isOpen) {
-        if (showActiveApps) {
+        if (com.supershade.plus.MediaOutputPanel.visible.value) {
+            haptics.sheetDetent()
+            com.supershade.plus.MediaOutputPanel.hide()
+        } else if (showActiveApps) {
             haptics.sheetDetent()
             showActiveApps = false
         } else if (showPowerMenu) {
@@ -1590,6 +1593,15 @@ fun ShadeRoot(
                     },
                 )
             }
+
+            // Plus: the media output panel, over the panel
+            com.supershade.plus.MediaOutputHost(
+                media = state.media,
+                onPlayPause = { viewModel.mediaPlayPause() },
+                onSkipNext = { viewModel.mediaSkipNext() },
+                onSkipPrevious = { viewModel.mediaSkipPrevious() },
+                onLeftShade = { onDismiss() },
+            )
 
             // Quick Power Menu Dialog (Overlaid on top of shade panel)
             AnimatedVisibility(
