@@ -184,7 +184,7 @@ fun SettingsScreen(
     onUnhideChannel: (String) -> Unit = {},
     hideOngoingNotifications: Boolean = false,
     onHideOngoingNotificationsChange: (Boolean) -> Unit = {},
-    ambientMediaWidgetEnabled: Boolean = true,
+    ambientMediaWidgetEnabled: Boolean = false,
     onAmbientMediaWidgetEnabledChange: (Boolean) -> Unit = {},
     appVersion: String,
     darkThemeMode: DarkThemeMode = DarkThemeMode.SYSTEM,
@@ -3246,7 +3246,7 @@ fun SettingsScreen(
                     )
                 }
 
-                // Lockscreen & Ambient Media Widget
+                // Media pop-up when a new track starts (off by default)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -3262,11 +3262,11 @@ fun SettingsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Lockscreen & Ambient Media Widget",
+                            text = "Pop up when a new track starts",
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                         )
                         Text(
-                            text = "Show compact media controls when track changes on lockscreen or over apps",
+                            text = "Show a media pop-up over other apps and the lock screen each time a new song or video starts. Never while the player itself is on screen. Off: media stays in the shade only.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )

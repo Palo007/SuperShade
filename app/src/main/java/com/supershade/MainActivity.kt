@@ -84,7 +84,7 @@ class MainActivity : ComponentActivity() {
             val cardBorderWidth by settings.cardBorderWidth.collectAsState(initial = com.supershade.settings.CardBorderWidth.THIN)
             val hiddenChannels by settings.hiddenChannels.collectAsState(initial = emptySet())
             val hideOngoingNotifications by settings.hideOngoingNotifications.collectAsState(initial = false)
-            val ambientMediaWidgetEnabled by settings.ambientMediaWidgetEnabled.collectAsState(initial = true)
+            val ambientMediaWidgetEnabled by settings.ambientMediaWidgetEnabled.collectAsState(initial = false)
             val deviceControlMode by settings.deviceControlMode.collectAsState(initial = com.supershade.settings.DeviceControlMode.SHOW_WHEN_EXPANDED)
             val classificationMode by settings.classificationMode.collectAsState(initial = com.supershade.settings.ClassificationMode.ONE_UI)
             val showCategoryBar by settings.showCategoryBar.collectAsState(initial = true)

@@ -642,7 +642,8 @@ class ShadeSettings(private val context: Context) {
     }
 
     val ambientMediaWidgetEnabled: Flow<Boolean> = context.dataStore.data.map { prefs ->
-        prefs[AMBIENT_MEDIA_WIDGET_KEY] ?: true
+        // Off by default: a new track shouldn't put a pop-up over what you're doing.
+        prefs[AMBIENT_MEDIA_WIDGET_KEY] ?: false
     }
 
     suspend fun setAmbientMediaWidgetEnabled(enabled: Boolean) {
