@@ -967,6 +967,7 @@ fun SnoozedNotificationCard(
     val remainingMs = (record.untilTimestamp - System.currentTimeMillis()).coerceAtLeast(0L)
     val remainingLabel = remember(record.untilTimestamp) {
         when {
+            remainingMs > 30L * 24 * 3_600_000L -> "Hidden until you unsnooze it"
             remainingMs < 60_000L -> "Waking up soon"
             remainingMs < 3_600_000L -> "Wakes in ${remainingMs / 60_000L}m"
             else -> "Wakes in ${remainingMs / 3_600_000L}h ${(remainingMs % 3_600_000L) / 60_000L}m"

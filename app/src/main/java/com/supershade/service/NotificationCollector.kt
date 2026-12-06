@@ -81,5 +81,11 @@ class NotificationCollector : NotificationListenerService() {
             current.forEach { repository.onNotificationPosted(it) }
             repository.onListenerReplayed(current.map { it.key }.toSet())
         } catch (_: Exception) {}
+        try {
+            val snoozed = snoozedNotifications?.toList().orEmpty()
+            repository.onSnoozedReplayed(snoozed)
+        } catch (e: Exception) {
+            android.util.Log.w(TAG, "getSnoozedNotifications failed", e)
+        }
     }
 }

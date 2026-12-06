@@ -190,8 +190,9 @@ fun NotificationCard(
     FluidSwipeToDismiss(
         state = swipeState,
         onDismissed = { onDismiss() },
-        enableStartToEnd = notification.isClearable,
-        enableEndToStart = notification.isClearable,
+        // Persistent ones too: dismissing those snoozes them, which also hides them from the system shade.
+        enableStartToEnd = true,
+        enableEndToStart = true,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
             SwipeDismissHint(swipeState, when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE]"; is ShadeTheme.Nothing -> "DISMISS"; else -> "Dismiss" })

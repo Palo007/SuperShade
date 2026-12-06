@@ -57,6 +57,20 @@ class NotificationRepository(
         private val MEDIA_ONLY_PACKAGES = VOICE_RECORDER_PACKAGES
 
         /**
+         * How long a dismissed persistent notification stays hidden. Android ignores a listener's
+         * cancel of an ongoing / no-clear notification, but it does honour a snooze, which takes it
+         * off the status bar and out of the system shade too. It comes back when the user unsnoozes
+         * it (History → Snoozed), when the app re-posts it from scratch, or after a reboot.
+         */
+        const val HIDE_PERSISTENT_MS = 365L * 24 * 60 * 60 * 1000
+
+        /** A snooze found in Android after a restart, whose end time SuperShade doesn't know. */
+        const val UNKNOWN_SNOOZE_END = Long.MAX_VALUE
+
+        /** A post arriving this soon after a snooze request may predate it; anything later means Android woke it. */
+        private const val SNOOZE_GRACE_MS = 3_000L
+
+        /**
          * Returns true if [sbn] is an ongoing notification from a known media/recording app.
          */
         private fun isMediaOnlyNotification(sbn: android.service.notification.StatusBarNotification): Boolean {
@@ -117,8 +131,17 @@ class NotificationRepository(
     var snoozer: ((String, Long) -> Unit)? = null
     var clearAller: (() -> Unit)? = null
 
-    // key → timestamp when snooze expires; in-memory only, reset on service restart
-    private val snoozedUntil = mutableMapOf<String, Long>()
+    // key → timestamp when snooze expires; in-memory only, rebuilt from Android on listener connect
+    private val snoozedUntil = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    // key → when SuperShade asked Android to snooze it
+    private val snoozeRequestedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+    /**
+     * Persistent notifications the user dismissed. Some are taken down and posted again from scratch
+     * (Android's "displaying over other apps" notice comes back each time an overlay window opens),
+     * which ends the snooze, so each new post is snoozed again. Kept in the Vault until unsnoozed.
+     */
+    private val keptHidden: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Keys saved as live in the Vault this boot, until the listener replay confirms them. */
     @Volatile private var vaultLiveKeys: Set<String> = emptySet()
@@ -128,6 +151,7 @@ class NotificationRepository(
      * notifications Android dropped. Call once at startup, off the main thread.
      */
     fun restoreFromVault() {
+        keptHidden += vault?.keptHiddenKeys().orEmpty()
         val snap = vault?.load() ?: return
         vaultLiveKeys = snap.liveKeys
         _pinnedKeys.update { it + snap.pinnedKeys }
@@ -197,8 +221,10 @@ class NotificationRepository(
     fun isPinned(key: String): Boolean = key in _pinnedKeys.value
 
     fun snooze(key: String, delayMs: Long) {
-        val until = System.currentTimeMillis() + delayMs
+        val now = System.currentTimeMillis()
+        val until = now + delayMs
         snoozedUntil[key] = until
+        snoozeRequestedAt[key] = now
         val note = _notifications.value.find { it.key == key }
         if (note != null) {
             adaptiveLoop?.recordInteraction(
@@ -225,8 +251,15 @@ class NotificationRepository(
     fun unsnooze(key: String) {
         val record = _snoozedRecords.value.find { it.key == key }
         snoozedUntil.remove(key)
+        snoozeRequestedAt.remove(key)
+        if (keptHidden.remove(key)) vault?.setKeptHiddenKeys(keptHidden)
         _snoozedRecords.update { it.filter { r -> r.key != key } }
-        if (record?.shadeNotification != null) {
+        val wake = snoozer
+        if (wake != null) {
+            // Android has no public "unsnooze": re-snoozing for 1 ms makes it re-post right away,
+            // and the listener then brings the live notification back here.
+            wake(key, 1L)
+        } else if (record?.shadeNotification != null) {
             _notifications.update { current ->
                 sortNotifications(listOf(record.shadeNotification) + current.filter { it.key != key })
             }
@@ -235,19 +268,85 @@ class NotificationRepository(
         }
     }
 
+    /**
+     * Whether a post from Android for [key] should stay hidden. Android doesn't deliver posts for
+     * notifications it holds snoozed, so a post well after the snooze request means it woke up
+     * (time ran out, unsnoozed elsewhere, or the app posted it again from scratch): show it.
+     */
     private fun isSnoozed(key: String): Boolean {
         val until = snoozedUntil[key] ?: return false
-        return if (System.currentTimeMillis() < until) true
+        val now = System.currentTimeMillis()
+        val requestedAt = snoozeRequestedAt[key] ?: 0L
+        return if (now < until && now - requestedAt < SNOOZE_GRACE_MS) true
         else {
             snoozedUntil.remove(key)
+            snoozeRequestedAt.remove(key)
             _snoozedRecords.update { it.filter { r -> r.key != key } }
             false
         }
     }
 
+    /** A notification the user hid came back as a new post: snooze it again, quietly. */
+    private fun rehide(shade: ShadeNotification) {
+        val key = shade.key
+        val now = System.currentTimeMillis()
+        val until = now + HIDE_PERSISTENT_MS
+        snoozedUntil[key] = until
+        snoozeRequestedAt[key] = now
+        val record = SnoozeRecord(
+            key = key,
+            packageName = shade.packageName,
+            title = shade.title,
+            text = shade.text,
+            untilTimestamp = until,
+            shadeNotification = shade,
+        )
+        _snoozedRecords.update { current -> listOf(record) + current.filter { it.key != key } }
+        _notifications.update { current -> current.filter { it.key != key } }
+        snoozer?.invoke(key, HIDE_PERSISTENT_MS)
+    }
+
+    /**
+     * The listener (re)connected: list what Android holds snoozed, so hidden persistent
+     * notifications can still be restored from History after SuperShade restarts.
+     */
+    fun onSnoozedReplayed(snoozed: List<StatusBarNotification>) {
+        val liveKeys = snoozed.map { it.key }.toSet()
+        val known = _snoozedRecords.value.associateBy { it.key }
+        val records = snoozed.mapNotNull { sbn ->
+            known[sbn.key] ?: run {
+                val shade = sbn.toShadeNotification(
+                    categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
+                )
+                if (shade.title.isBlank() && shade.text.isBlank()) return@mapNotNull null
+                snoozedUntil.putIfAbsent(sbn.key, UNKNOWN_SNOOZE_END)
+                SnoozeRecord(
+                    key = sbn.key,
+                    packageName = sbn.packageName,
+                    title = shade.title,
+                    text = shade.text,
+                    untilTimestamp = snoozedUntil[sbn.key] ?: UNKNOWN_SNOOZE_END,
+                    shadeNotification = shade,
+                )
+            }
+        }
+        // Snoozes Android no longer holds have ended, except ones asked for a moment ago,
+        // which Android may not have processed yet.
+        val now = System.currentTimeMillis()
+        val pending = (snoozedUntil.keys - liveKeys).filter { now - (snoozeRequestedAt[it] ?: 0L) < SNOOZE_GRACE_MS }.toSet()
+        (snoozedUntil.keys - liveKeys - pending).forEach { snoozedUntil.remove(it); snoozeRequestedAt.remove(it) }
+        _snoozedRecords.value = records + pending.mapNotNull { known[it] }
+    }
+
     fun undoLastDismiss() {
         val note = _lastDismissed.value ?: return
         _lastDismissed.value = null
+        if (snoozedUntil.containsKey(note.key)) {
+            // A persistent notification that was hidden by snoozing: wake it in Android too.
+            _dismissedHistory.update { current -> current.filter { it.key != note.key } }
+            unsnooze(note.key)
+            return
+        }
         _dismissedHistory.update { current -> current.filter { it.key != note.key } }
         _notifications.update { current ->
             sortNotifications(listOf(note) + current.filter { it.key != note.key })
@@ -290,6 +389,13 @@ class NotificationRepository(
         val shade = sbn.toShadeNotification(category)
 
         if (shade.title.isBlank() && shade.text.isBlank()) return
+        // Checked before isSnoozed: Android re-posts some of these several times in a row (one per
+        // overlay window), and every post it delivers is showing in the system shade, so each one
+        // must be snoozed again, even inside the grace window.
+        if (shade.key in keptHidden && snoozer != null) {
+            rehide(shade)
+            return
+        }
         if (isSnoozed(shade.key)) return
 
         // Capture whether this key is genuinely new BEFORE updating the list.
@@ -388,6 +494,14 @@ class NotificationRepository(
 
     fun cancelAndRemove(key: String) {
         val target = _notifications.value.find { it.key == key }
+        if (target != null && target.isOngoing && !target.isRestored && snoozer != null) {
+            // Android ignores a cancel for a persistent notification, so it would stay on the
+            // status bar and in the system shade. Snoozing hides it there as well.
+            snooze(key, HIDE_PERSISTENT_MS)
+            if (keptHidden.add(key)) vault?.setKeptHiddenKeys(keptHidden)
+            _lastDismissed.value = target
+            return
+        }
         if (target != null) {
             if (target.isClearable) {
                 _lastDismissed.value = target

@@ -49,6 +49,14 @@ class NotificationVault(context: Context) {
         val history: List<DismissedNotificationRecord>,
     )
 
+    /** Persistent notifications the user dismissed: SuperShade hides them again whenever they're re-posted. */
+    fun keptHiddenKeys(): Set<String> = prefs.getStringSet(KEY_KEPT_HIDDEN, null)?.toSet().orEmpty()
+
+    fun setKeptHiddenKeys(keys: Set<String>) {
+        val copy = keys.toSet()
+        io.launch { prefs.edit().putStringSet(KEY_KEPT_HIDDEN, copy).apply() }
+    }
+
     /** Reads the Vault. Call once at startup, off the main thread. */
     fun load(): Snapshot {
         val boot = currentBootCount()
@@ -275,6 +283,7 @@ class NotificationVault(context: Context) {
         const val TAG = "SuperShade/Vault"
         const val KEY_BOOT = "boot_count"
         const val KEY_HISTORY = "history"
+        private const val KEY_KEPT_HIDDEN = "kept_hidden"
         const val ICON_PX = 128
     }
 }

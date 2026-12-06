@@ -150,9 +150,9 @@ fun GroupedNotificationCard(
     FluidSwipeToDismiss(
         state = swipeState,
         onDismissed = { onDismissGroup() },
-        // Plus: a group of only ongoing notifications can't be swiped away (they'd come back).
-        enableStartToEnd = group.notifications.any { it.isClearable },
-        enableEndToStart = group.notifications.any { it.isClearable },
+        // Persistent ones too: dismissing those snoozes them, which also hides them from the system shade.
+        enableStartToEnd = true,
+        enableEndToStart = true,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
             SwipeDismissHint(swipeState, when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE_GROUP]"; is ShadeTheme.Nothing -> "CLEAR GROUP"; else -> "Clear group" })
