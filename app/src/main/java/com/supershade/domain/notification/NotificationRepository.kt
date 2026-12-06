@@ -221,6 +221,8 @@ class NotificationRepository(
     fun isPinned(key: String): Boolean = key in _pinnedKeys.value
 
     fun snooze(key: String, delayMs: Long) {
+        // Snoozing a group summary would snooze its whole group in Android.
+        if (heldBackSummary(key)) return
         val now = System.currentTimeMillis()
         val until = now + delayMs
         snoozedUntil[key] = until
@@ -423,16 +425,19 @@ class NotificationRepository(
             val without = current.filter {
                 it.key != shade.key && !(it.isRestored && it.sameContentAs(shade))
             }
-            // If this is a group summary and we already have child notifications for
-            // this group, omit the summary — children carry all the visible content.
-            if (shade.isGroupSummary && without.any {
-                    it.packageName == shade.packageName &&
-                    it.groupKey == shade.groupKey &&
-                    !it.isGroupSummary
-                }) {
+            // A group shows its children, not the summary (which repeats them). Worse, dismissing
+            // a summary makes Android cancel every child with it. So a summary stays out while
+            // its group has children here, and a child arriving after its summary takes it out.
+            // Matched on the system group key, which also covers Android's auto-groups.
+            fun sameGroup(n: ShadeNotification) =
+                n.packageName == shade.packageName && activeSbns[n.key]?.groupKey == sbn.groupKey
+            if (shade.isGroupSummary && without.any { !it.isGroupSummary && sameGroup(it) }) {
                 without
             } else {
-                sortNotifications(listOf(shade) + without)
+                val rest = if (!shade.isGroupSummary) {
+                    without.filterNot { it.isGroupSummary && sameGroup(it) }
+                } else without
+                sortNotifications(listOf(shade) + rest)
             }
         }
 
@@ -488,11 +493,55 @@ class NotificationRepository(
         if (key in _pinnedKeys.value) return
         val sbn = activeSbns[key] ?: return
         if (sbn.notification.flags and android.app.Notification.FLAG_AUTO_CANCEL != 0 && sbn.isClearable) {
+            if (heldBackSummary(key)) return
             canceller?.invoke(key)
         }
     }
 
+    private val StatusBarNotification.isSummary: Boolean
+        get() = notification.flags and android.app.Notification.FLAG_GROUP_SUMMARY != 0
+
+    /**
+     * The other notifications Android holds in [sbn]'s group. Matched on the system group key,
+     * which also covers Android's own auto-groups (an app's ungrouped notifications bundled
+     * under a system-made summary).
+     */
+    private fun liveGroupChildren(sbn: StatusBarNotification): List<StatusBarNotification> =
+        activeSbns.values.filter {
+            it.key != sbn.key && !it.isSummary &&
+                it.packageName == sbn.packageName && it.groupKey == sbn.groupKey
+        }
+
+    /**
+     * Cancelling (or snoozing) a group summary makes Android take every child in the group with
+     * it. So a summary whose group still has live notifications is only taken out of SuperShade's
+     * list, never cancelled in Android; it goes when its last child is dismissed. Returns true
+     * when [key] was held back like that.
+     */
+    private fun heldBackSummary(key: String): Boolean {
+        val sbn = activeSbns[key] ?: return false
+        if (!sbn.isSummary || liveGroupChildren(sbn).isEmpty()) return false
+        _notifications.update { current -> current.filter { it.key != key } }
+        return true
+    }
+
+    /**
+     * The user dismissed [child]: if it was the last one in its group, the group's summary goes
+     * too, as in the system shade (otherwise it would linger there on its own).
+     */
+    private fun cancelOrphanedSummary(child: StatusBarNotification) {
+        if (child.isSummary || child.notification.group == null && child.overrideGroupKey == null) return
+        val rest = activeSbns.values.filter {
+            it.key != child.key && it.packageName == child.packageName && it.groupKey == child.groupKey
+        }
+        val summary = rest.singleOrNull() ?: return
+        if (summary.isSummary && summary.isClearable && summary.key !in _pinnedKeys.value) {
+            canceller?.invoke(summary.key)
+        }
+    }
+
     fun cancelAndRemove(key: String) {
+        if (heldBackSummary(key)) return
         val target = _notifications.value.find { it.key == key }
         if (target != null && target.isOngoing && !target.isRestored && snoozer != null) {
             // Android ignores a cancel for a persistent notification, so it would stay on the
@@ -518,8 +567,10 @@ class NotificationRepository(
         if (cancel == null) {
             android.util.Log.w("SuperShade/Repo", "Dismiss of $key while the notification listener is disconnected")
         }
+        val sbn = activeSbns[key]
         cancel?.invoke(key)
         onNotificationRemoved(key, android.service.notification.NotificationListenerService.REASON_CANCEL)
+        if (cancel != null && sbn != null) cancelOrphanedSummary(sbn)
     }
 
     fun cancelAll() {
