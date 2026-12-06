@@ -36,6 +36,7 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -91,6 +92,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -149,6 +151,8 @@ fun AmbientGlow(tint: Color?, modifier: Modifier = Modifier) {
     Box(
         modifier
             .fillMaxSize()
+            // Its own layer: the drift redraws only this, not the whole panel above it.
+            .graphicsLayer()
             .drawBehind {
                 val w = size.width
                 val h = size.height
@@ -448,6 +452,9 @@ private object ActiveApps {
  * is what the notifications say is running; with Shizuku ([canRunPrivileged]) the system's own list
  * ([shellOutput]) is added. [shell] runs the stop.
  */
+/** The last active apps list, kept for the next time the shade opens. */
+private var lastActiveApps: List<ActiveApp> = emptyList()
+
 @Composable
 fun rememberActiveApps(
     foregroundPackages: () -> List<String>,
@@ -458,12 +465,17 @@ fun rememberActiveApps(
 ): ActiveAppsState {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val state = remember { ActiveAppsState(scope, context, canRunPrivileged, shell) }
+    // Starts with the last list seen, so the button is there from the shade's first frame.
+    val state = remember {
+        ActiveAppsState(scope, context, canRunPrivileged, shell).also { if (enabled) it.apps = lastActiveApps }
+    }
     LaunchedEffect(state, enabled) {
         if (!enabled) {
             state.apps = emptyList()
             return@LaunchedEffect
         }
+        // The system query (through Shizuku) waits until the opening pull has settled.
+        delay(500L)
         var round = 0
         var fromSystem: List<String> = emptyList()
         while (true) {
@@ -477,6 +489,7 @@ fun rememberActiveApps(
             val described = withContext(Dispatchers.Default) { ActiveApps.describe(state, context, packages) }
             // Replace the list only when it changed, so nothing animates for no reason.
             if (described.map { it.packageName } != state.apps.map { it.packageName }) state.apps = described
+            lastActiveApps = state.apps
             round++
             delay(3000L)
         }
@@ -485,18 +498,19 @@ fun rememberActiveApps(
 }
 
 @Composable
-private fun ActiveAppsPill(count: Int, onClick: () -> Unit) {
+private fun ActiveAppsPill(count: Int, onClick: () -> Unit, compact: Boolean = false) {
     Row(
         modifier = Modifier
             .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = if (compact) 0.55f else 0.78f))
+            .then(if (compact) Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f), CircleShape) else Modifier)
             .squeezeClick(onClick)
-            .padding(start = 10.dp, end = 14.dp, top = 7.dp, bottom = 7.dp)
+            .padding(start = if (compact) 9.dp else 10.dp, end = if (compact) 11.dp else 14.dp, top = if (compact) 5.dp else 7.dp, bottom = if (compact) 5.dp else 7.dp)
             .animateContentSize(spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(16.dp))
+        Icon(Icons.Rounded.Apps, contentDescription = null, tint = MaterialTheme.colorScheme.onSurface, modifier = Modifier.size(if (compact) 14.dp else 16.dp))
         AnimatedContent(
             targetState = count,
             transitionSpec = {
@@ -506,12 +520,28 @@ private fun ActiveAppsPill(count: Int, onClick: () -> Unit) {
             label = "activeCount",
         ) { n ->
             Text(
-                if (n == 1) "1 active app" else "$n active apps",
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                if (compact) "$n active" else if (n == 1) "1 active app" else "$n active apps",
+                style = if (compact) MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp)
+                else MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }
+}
+
+/**
+ * The active apps button for the middle of the header (between the network speed and the
+ * battery). It floats over the header, so appearing or going never moves anything else.
+ */
+@Composable
+fun HeaderActiveAppsButton(apps: ActiveAppsState, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val count = apps.apps.size
+    AnimatedVisibility(
+        visible = count > 0,
+        enter = fadeIn(tween(180)) + scaleIn(spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), initialScale = 0.8f),
+        exit = fadeOut(tween(140)) + scaleOut(tween(140), targetScale = 0.8f),
+        modifier = modifier,
+    ) { ActiveAppsPill(count, onClick, compact = true) }
 }
 
 /**
@@ -523,10 +553,11 @@ fun PlusStatusStrip(
     apps: ActiveAppsState,
     onOpenActiveApps: () -> Unit,
     showPrivacy: Boolean = true,
+    showActiveApps: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val privacy = if (showPrivacy) rememberPrivacy() else remember { PrivacyState(false, false) }
-    val count = apps.apps.size
+    val count = if (showActiveApps) apps.apps.size else 0
     val spec = spring<androidx.compose.ui.unit.IntSize>(Spring.DampingRatioNoBouncy, Spring.StiffnessMediumLow)
     AnimatedVisibility(
         visible = privacy.any || count > 0,

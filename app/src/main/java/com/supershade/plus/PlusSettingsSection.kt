@@ -69,6 +69,16 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
             }
         }
         PlusCard("Notifications") {
+            var hideSystemPopups by remember { mutableStateOf(PlusSettings.hideSystemPopups(context)) }
+            SwitchRow(
+                "Hide the system's pop-ups",
+                "Turns the phone's own pop-up notifications off while SuperShade runs (needs Shizuku), so an app's pop-up shows once, from SuperShade. They come back when SuperShade is turned off.",
+                hideSystemPopups,
+            ) {
+                hideSystemPopups = it
+                PlusSettings.put(context, PlusSettings.HIDE_SYSTEM_POPUPS, it)
+            }
+            Divider()
             var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
             SliderRow(
                 "Swipe-to-dismiss sensitivity",
@@ -150,6 +160,21 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.BACKDROP_BLUR, it)
             }
             Divider()
+            var spacing by remember { mutableIntStateOf(PlusSettings.spacing(context)) }
+            SliderRow(
+                "Spacing",
+                when {
+                    spacing == 0 -> "None: the shade's parts sit right against each other"
+                    spacing == 100 -> "100%: the original gaps"
+                    spacing < 100 -> "$spacing%: tighter gaps between the shade's parts"
+                    else -> "$spacing%: roomier gaps between the shade's parts"
+                },
+                spacing, 0..150,
+            ) {
+                spacing = it
+                PlusSettings.put(context, PlusSettings.SPACING, it)
+            }
+            Divider()
             var glow by remember { mutableStateOf(PlusSettings.ambientGlow(context)) }
             SwitchRow(
                 "Ambient glow",
@@ -179,6 +204,16 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
             ) {
                 activeApps = it
                 PlusSettings.put(context, PlusSettings.ACTIVE_APPS, it)
+            }
+            Divider()
+            var netSpeed by remember { mutableStateOf(PlusSettings.networkSpeed(context)) }
+            SwitchRow(
+                "Network speed",
+                "The download and upload speed under the clock in the shade's header.",
+                netSpeed,
+            ) {
+                netSpeed = it
+                PlusSettings.put(context, PlusSettings.NETWORK_SPEED, it)
             }
         }
     }

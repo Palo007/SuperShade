@@ -217,6 +217,16 @@ class StatusBarGovernor(
 
     suspend fun enableExpansion(): Boolean = restoreSystemStatusBar()
 
+    /**
+     * Plus: turns the system's own pop-up (heads-up) notifications on or off for the whole phone,
+     * so SuperShade's pop-ups don't come with a second, system one on top.
+     */
+    suspend fun setSystemHeadsUp(enabled: Boolean): Boolean =
+        runShell("settings", "put", "global", "heads_up_notifications_enabled", if (enabled) "1" else "0")
+
+    fun setSystemHeadsUpBlocking(enabled: Boolean): Boolean =
+        runShellBlocking("settings", "put", "global", "heads_up_notifications_enabled", if (enabled) "1" else "0")
+
     fun enableExpansionBlocking(): Boolean = restoreSystemStatusBarBlocking()
 
     suspend fun clickTile(component: String): Boolean =

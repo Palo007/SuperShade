@@ -3,7 +3,6 @@ package com.supershade.ui.shade
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.net.TrafficStats
 import android.os.BatteryManager
 import android.provider.AlarmClock
 import android.provider.Settings
@@ -23,6 +22,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -93,12 +93,6 @@ private fun formatAMPM(): String =
 
 private fun formatDate(): String =
     SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date())
-
-private fun formatNetSpeed(bytesPerSec: Long): String = when {
-    bytesPerSec < 1_024L              -> "${bytesPerSec} B/s"
-    bytesPerSec < 1_048_576L          -> "${bytesPerSec / 1_024} KB/s"
-    else                              -> "%.1f MB/s".format(bytesPerSec / 1_048_576.0)
-}
 
 private fun launchClock(context: Context) {
     val intents = listOf(
@@ -380,6 +374,22 @@ fun StatusBarRow(
     onOpenDeviceSettings: () -> Unit = {},
     onOpenEdit: () -> Unit = {},
     onLockScreen: () -> Unit = {},
+    /** Plus: shown centred at the bottom of the header, between the network speed and the battery. */
+    centerBottom: (@Composable () -> Unit)? = null,
+) {
+    StatusBarRowContent(statusBar, isEditing, onOpenPowerMenu, onOpenSettings, onOpenDeviceSettings, onOpenEdit, onLockScreen, centerBottom)
+}
+
+@Composable
+private fun StatusBarRowContent(
+    statusBar: StatusBarState,
+    isEditing: Boolean,
+    onOpenPowerMenu: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onOpenDeviceSettings: () -> Unit,
+    onOpenEdit: () -> Unit,
+    onLockScreen: () -> Unit,
+    centerBottom: (@Composable () -> Unit)?,
 ) {
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { com.supershade.haptics.SuperHaptics(context) }
@@ -401,22 +411,8 @@ fun StatusBarRow(
     }
     val isCharging = statusBar.isCharging
 
-    // Network speed: computed from TrafficStats delta every second.
-    var netDown by remember { mutableStateOf("") }
-    var netUp   by remember { mutableStateOf("") }
-
-    LaunchedEffect(Unit) {
-        var lastRx = TrafficStats.getTotalRxBytes()
-        var lastTx = TrafficStats.getTotalTxBytes()
-        while (true) {
-            delay(1_000L)
-            val rx = TrafficStats.getTotalRxBytes()
-            val tx = TrafficStats.getTotalTxBytes()
-            netDown = if (rx > 0 && lastRx > 0 && rx > lastRx) formatNetSpeed(rx - lastRx) else ""
-            netUp   = if (tx > 0 && lastTx > 0 && tx > lastTx) formatNetSpeed(tx - lastTx) else ""
-            lastRx = rx; lastTx = tx
-        }
-    }
+    // Plus: the network speed line can be turned off (Settings -> SuperShade Plus -> Status).
+    val showNetSpeed = remember { com.supershade.plus.PlusSettings.networkSpeed(context) }
 
     LaunchedEffect(Unit) {
         while (true) {
@@ -443,15 +439,18 @@ fun StatusBarRow(
         else            -> MaterialTheme.colorScheme.onBackground
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 22.dp, end = 16.dp, top = 10.dp, bottom = 8.dp),
+            .padding(start = 22.dp, end = 16.dp, top = com.supershade.plus.gap(6.dp), bottom = com.supershade.plus.gap(2.dp)),
+    ) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top,
     ) {
         // OneUI signature: large lightweight clock + date stacked on the left
-        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
             // Two-part clock: large digits + smaller AM/PM — One UI style
             Row(
                 modifier = Modifier
@@ -538,41 +537,13 @@ fun StatusBarRow(
                     }
                     .padding(vertical = 2.dp),
             )
-            val netContent = when (shadeTheme) {
-                is ShadeTheme.Cyberpunk -> {
-                    val rx = if (netDown.isNotEmpty()) "RX:$netDown" else ""
-                    val tx = if (netUp.isNotEmpty()) "TX:$netUp" else ""
-                    listOf(rx, tx).filter { it.isNotEmpty() }.joinToString(" ")
-                }
-                is ShadeTheme.Nothing -> {
-                    val d = if (netDown.isNotEmpty()) "D:$netDown" else ""
-                    val u = if (netUp.isNotEmpty()) "U:$netUp" else ""
-                    listOf(d, u).filter { it.isNotEmpty() }.joinToString(" • ")
-                }
-                else -> {
-                    val d = if (netDown.isNotEmpty()) "↓ $netDown" else ""
-                    val u = if (netUp.isNotEmpty()) "↑ $netUp" else ""
-                    listOf(d, u).filter { it.isNotEmpty() }.joinToString("  ")
-                }
-            }
-            if (netContent.isNotEmpty()) {
-                Text(
-                    text = if (shadeTheme is ShadeTheme.Cyberpunk) "[NET // $netContent]" else if (shadeTheme is ShadeTheme.Nothing) "NET • $netContent" else netContent,
-                    style = MaterialTheme.typography.labelSmall.copy(
-                        fontFamily = if (shadeTheme is ShadeTheme.Cyberpunk) FontFamily.Monospace else null,
-                        letterSpacing = if (shadeTheme is ShadeTheme.Nothing) 0.8.sp else 0.sp,
-                        fontSize = if (shadeTheme is ShadeTheme.Cyberpunk) 10.sp else 11.sp,
-                    ),
-                    color = if (shadeTheme is ShadeTheme.Cyberpunk) Color(0xFF00F0FF).copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
-                )
-            }
         }
 
         // Center space: double-tap to lock screen without interfering with buttons
         Spacer(
             modifier = Modifier
                 .weight(1f)
-                .height(64.dp)
+                .height(48.dp)
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -716,124 +687,149 @@ fun StatusBarRow(
                     }
                 }
             }
+        }
+    }
 
-            // Battery percentage + icon with comfortable capsule pill & full accessibility description
-            when (shadeTheme) {
-                is ShadeTheme.Nothing -> {
-                    NothingBatteryPill(
-                        batteryPct = batteryPct,
-                        isCharging = isCharging,
-                        modifier = Modifier
-                            .clip(shapes.chip)
-                            .clickable(
-                                onClick = {
-                                    haptics.lightTap()
-                                    launchBatterySettings(context)
-                                },
-                                role = Role.Button,
-                            )
-                            .semantics {
-                                contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+    // Bottom line: network speed on the left, the centre slot (active apps) in the middle, the
+    // battery on the right, all centred on one line. Equal side weights keep the middle centred.
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = com.supershade.plus.gap(2.dp))
+            .heightIn(min = 26.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (showNetSpeed) {
+                com.supershade.plus.NetSpeedText(
+                    shadeTheme = shadeTheme,
+                    color = if (shadeTheme is ShadeTheme.Cyberpunk) Color(0xFF00F0FF).copy(alpha = 0.75f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                )
+            }
+        }
+        if (centerBottom != null) {
+            Box(modifier = Modifier.padding(horizontal = 8.dp), contentAlignment = Alignment.Center) { centerBottom() }
+        }
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+        // Battery percentage + icon with comfortable capsule pill & full accessibility description
+        when (shadeTheme) {
+            is ShadeTheme.Nothing -> {
+                NothingBatteryPill(
+                    batteryPct = batteryPct,
+                    isCharging = isCharging,
+                    modifier = Modifier
+                        .clip(shapes.chip)
+                        .clickable(
+                            onClick = {
+                                haptics.lightTap()
+                                launchBatterySettings(context)
                             },
-                    )
-                }
-                is ShadeTheme.OneUI -> {
-                    OneUIBatteryBar(
-                        batteryPct = batteryPct,
-                        isCharging = isCharging,
-                        modifier = Modifier
-                            .clip(shapes.chip)
-                            .clickable(
-                                onClick = {
-                                    haptics.lightTap()
-                                    launchBatterySettings(context)
-                                },
-                                role = Role.Button,
-                            )
-                            .semantics {
-                                contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
-                            }
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                    )
-                }
-                is ShadeTheme.Pixel -> {
-                    PixelBatteryIndicator(
-                        batteryPct = batteryPct,
-                        isCharging = isCharging,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(50))
-                            .clickable(
-                                onClick = {
-                                    haptics.lightTap()
-                                    launchBatterySettings(context)
-                                },
-                                role = Role.Button,
-                            )
-                            .semantics {
-                                contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+                            role = Role.Button,
+                        )
+                        .semantics {
+                            contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+                        },
+                )
+            }
+            is ShadeTheme.OneUI -> {
+                OneUIBatteryBar(
+                    batteryPct = batteryPct,
+                    isCharging = isCharging,
+                    modifier = Modifier
+                        .clip(shapes.chip)
+                        .clickable(
+                            onClick = {
+                                haptics.lightTap()
+                                launchBatterySettings(context)
                             },
-                    )
-                }
-                is ShadeTheme.Cyberpunk -> {
-                    CyberpunkBatteryTelemetry(
-                        batteryPct = batteryPct,
-                        isCharging = isCharging,
-                        modifier = Modifier
-                            .clip(ChamferedCornerShape(4.dp))
-                            .clickable(
-                                onClick = {
-                                    haptics.lightTap()
-                                    launchBatterySettings(context)
-                                },
-                                role = Role.Button,
-                            )
-                            .semantics {
-                                contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
-                            },
-                    )
-                }
-                else -> {
-                    Surface(
-                        shape = shapes.chip,
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
-                        border = getCardBorder(alpha = 0.30f),
-                        modifier = Modifier
-                            .clip(shapes.chip)
-                            .clickable(
-                                onClick = {
-                                    haptics.lightTap()
-                                    launchBatterySettings(context)
-                                },
-                                role = Role.Button,
-                            )
-                            .semantics {
-                                contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
-                            },
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minHeight = 36.dp)
-                                .padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Text(
-                                text = "$batteryPct%",
-                                style = MaterialTheme.typography.labelMedium.copy(
-                                    fontWeight = FontWeight.SemiBold,
-                                ),
-                                color = batteryTint,
-                            )
-                            Icon(
-                                imageVector = batteryIcon,
-                                contentDescription = null,
-                                tint = batteryTint,
-                                modifier = Modifier.size(18.dp),
-                            )
+                            role = Role.Button,
+                        )
+                        .semantics {
+                            contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
                         }
+                        // No end padding: the battery lines up with the settings button above it.
+                        .padding(start = 6.dp, top = 4.dp, bottom = 4.dp),
+                )
+            }
+            is ShadeTheme.Pixel -> {
+                PixelBatteryIndicator(
+                    batteryPct = batteryPct,
+                    isCharging = isCharging,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable(
+                            onClick = {
+                                haptics.lightTap()
+                                launchBatterySettings(context)
+                            },
+                            role = Role.Button,
+                        )
+                        .semantics {
+                            contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+                        },
+                )
+            }
+            is ShadeTheme.Cyberpunk -> {
+                CyberpunkBatteryTelemetry(
+                    batteryPct = batteryPct,
+                    isCharging = isCharging,
+                    modifier = Modifier
+                        .clip(ChamferedCornerShape(4.dp))
+                        .clickable(
+                            onClick = {
+                                haptics.lightTap()
+                                launchBatterySettings(context)
+                            },
+                            role = Role.Button,
+                        )
+                        .semantics {
+                            contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+                        },
+                )
+            }
+            else -> {
+                Surface(
+                    shape = shapes.chip,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.55f),
+                    border = getCardBorder(alpha = 0.30f),
+                    modifier = Modifier
+                        .clip(shapes.chip)
+                        .clickable(
+                            onClick = {
+                                haptics.lightTap()
+                                launchBatterySettings(context)
+                            },
+                            role = Role.Button,
+                        )
+                        .semantics {
+                            contentDescription = "$batteryPct percent battery" + if (isCharging) ", charging" else ""
+                        },
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 36.dp)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "$batteryPct%",
+                            style = MaterialTheme.typography.labelMedium.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = batteryTint,
+                        )
+                        Icon(
+                            imageVector = batteryIcon,
+                            contentDescription = null,
+                            tint = batteryTint,
+                            modifier = Modifier.size(18.dp),
+                        )
                     }
                 }
             }
         }
+        }
+    }
     }
 }

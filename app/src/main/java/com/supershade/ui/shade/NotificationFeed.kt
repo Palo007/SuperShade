@@ -745,14 +745,14 @@ fun NotificationFeed(
 
         LazyColumn(
             modifier = modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = if (compact) 4.dp else 6.dp, bottom = 68.dp),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = com.supershade.plus.gap(if (compact) 4.dp else 6.dp), bottom = 68.dp),
+            verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(if (compact) 5.dp else 8.dp)),
         ) {
             item(key = "feed_header_row") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                        .padding(horizontal = 4.dp, vertical = com.supershade.plus.gap(2.dp)),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -954,13 +954,13 @@ fun TogetherNotificationFeed(
                         stiffness = Spring.StiffnessMediumLow,
                     )
                 ),
-            verticalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(if (compact) 5.dp else 8.dp)),
         ) {
             // Header row
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = 2.dp),
+                    .padding(horizontal = 18.dp, vertical = com.supershade.plus.gap(2.dp)),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -1030,7 +1030,7 @@ fun TogetherNotificationFeed(
                         searchQuery = ""
                     },
                     theme = shadeTheme,
-                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 2.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = com.supershade.plus.gap(2.dp)),
                 )
             }
 
@@ -1100,6 +1100,11 @@ private fun HeaderActionButton(
     )
     val shapes = LocalShadeShapeScheme.current
 
+    // No invisible 48dp touch margin around these small buttons: it put large empty bands above
+    // and below the "N notifications" line. The pill itself stays an easy target (about 30dp).
+    androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.material3.LocalMinimumInteractiveComponentSize provides androidx.compose.ui.unit.Dp.Unspecified,
+    ) {
     Surface(
         onClick = onClick,
         interactionSource = interactionSource,
@@ -1139,5 +1144,6 @@ private fun HeaderActionButton(
                 color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+    }
     }
 }

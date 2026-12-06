@@ -127,10 +127,13 @@ class ShadeWindowManager(
         scope.launch {
             com.supershade.plus.ShadeDragLink.fraction.collect { f ->
                 if (overlayView != null && hideJob == null && blurTarget > 0) {
+                    if (blurAnimator?.isRunning == true) return@collect
                     val keep = (1f - f * 2.2f).coerceIn(0f, 1f)
-                    val r = (blurTarget * keep).toInt()
-                    // Only relayout the window on a meaningful step (or when turning fully on/off).
-                    if (kotlin.math.abs(r - params.blurBehindRadius) >= 2 || (r == 0) != (params.blurBehindRadius == 0)) applyBlurRadius(r)
+                    // Each change relayouts the whole window (a binder call to the window manager),
+                    // which made the pull stutter. So the blur moves in 6 steps, not ~50.
+                    val steps = 6
+                    val r = (blurTarget * (kotlin.math.ceil(keep * steps) / steps)).toInt()
+                    if (r != params.blurBehindRadius) applyBlurRadius(r)
                 }
             }
         }

@@ -111,6 +111,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
@@ -154,6 +155,7 @@ fun ShadeRoot(
     // Plus: which parts are on, the active apps list (and its sheet), and the colour of the
     // playing song for the ambient glow.
     val plusAmbient = remember { com.supershade.plus.PlusSettings.ambientGlow(context) }
+    val plusSpacing = remember { com.supershade.plus.ShadeSpacing.init(context); com.supershade.plus.ShadeSpacing.factor.floatValue }
     val plusPrivacy = remember { com.supershade.plus.PlusSettings.privacyChips(context) }
     val plusActiveApps = remember { com.supershade.plus.PlusSettings.activeApps(context) }
     var showActiveApps by remember { mutableStateOf(false) }
@@ -239,6 +241,9 @@ fun ShadeRoot(
             .collect { com.supershade.plus.ShadeDragLink.fraction.value = it }
     }
     val dismissThresholdPx = with(density) { 96.dp.toPx() }
+    // The panel shrinks a little only while it is being pushed up to close. While it comes down
+    // (finger pull or slide-in) it stays full size, so its bottom edge stays under the finger.
+    var scaleOnDrag by remember { mutableStateOf(false) }
     val velocityThresholdPxPerSec = with(density) { 850.dp.toPx() }
     val maxHorizontalPanPx = with(density) { 60.dp.toPx() }
 
@@ -295,8 +300,12 @@ fun ShadeRoot(
             horizontalPanOffset.snapTo(0f)
             if (viewModel.pull.value is ShadePull.Idle) {
                 // Opened by a button, shortcut or key: slide in from the top.
+                scaleOnDrag = false
                 dragOffset.snapTo(-screenHeightPx)
-                launch { dragOffset.animateTo(0f, spring(dampingRatio = 0.86f, stiffness = 420f)) }
+                launch {
+                    settleOpen(dragOffset, spring(dampingRatio = 1f, stiffness = 650f), 0f)
+                    scaleOnDrag = true
+                }
             }
             // Otherwise the finger is driving it (see the pull collector below).
             delay(400L)
@@ -321,11 +330,35 @@ fun ShadeRoot(
         }
     }
     LaunchedEffect(Unit) {
+        // When the window first appears the finger is already some way down. Instead of jumping
+        // there in one frame, the panel chases it with a very stiff spring, then tracks it 1:1.
+        val catchUpPx = with(density) { 6.dp.toPx() }
+        var chasing = false
+        var chaseJob: kotlinx.coroutines.Job? = null
         viewModel.pull.collect { p ->
             when (p) {
                 is ShadePull.Idle -> Unit
-                is ShadePull.Dragging -> dragOffset.snapTo(pullOffsetFor(p.distancePx))
+                is ShadePull.Dragging -> {
+                    scaleOnDrag = false
+                    val target = pullOffsetFor(p.distancePx)
+                    val gap = kotlin.math.abs(target - dragOffset.value)
+                    if (!chasing && gap > catchUpPx) chasing = true
+                    if (chasing && gap <= 2f) chasing = false
+                    if (chasing) {
+                        chaseJob?.cancel()
+                        chaseJob = launch {
+                            try {
+                                dragOffset.animateTo(target, spring(dampingRatio = 1f, stiffness = 2400f))
+                            } catch (_: kotlinx.coroutines.CancellationException) {}
+                        }
+                    } else {
+                        chaseJob?.cancel()
+                        dragOffset.snapTo(target)
+                    }
+                }
                 is ShadePull.Released -> {
+                    chasing = false
+                    chaseJob?.cancel()
                     dragOffset.snapTo(pullOffsetFor(p.distancePx))
                     val v = p.velocityPxPerSec
                     val progress = p.distancePx / screenHeightPx
@@ -333,11 +366,12 @@ fun ShadeRoot(
                     viewModel.pullConsumed()
                     if (open) {
                         haptics.sheetSnap(expanded = true)
-                        dragOffset.animateTo(
-                            0f,
-                            spring(dampingRatio = 0.82f, stiffness = 380f),
-                            initialVelocity = v.coerceAtMost(with(density) { 4000.dp.toPx() }),
+                        settleOpen(
+                            dragOffset,
+                            spring(dampingRatio = 1f, stiffness = 700f),
+                            v.coerceIn(0f, with(density) { 5000.dp.toPx() }),
                         )
+                        scaleOnDrag = true
                     } else {
                         haptics.lightTap()
                         dragOffset.animateTo(-screenHeightPx, spring(dampingRatio = 1f, stiffness = 600f), initialVelocity = v)
@@ -473,6 +507,7 @@ fun ShadeRoot(
         LocalCardBorderWidth provides state.cardBorderWidth,
         LocalShadeShapeScheme provides shapeScheme,
         LocalBackdropTheme provides backdropTheme,
+        com.supershade.plus.LocalShadeSpacing provides plusSpacing,
     ) {
         // Plus: Liquid Glass turns the cards to glass inside the theme.
         themeWrapper { com.supershade.plus.LiquidGlass(backdropTheme == BackdropTheme.LIQUID_GLASS) {
@@ -485,16 +520,19 @@ fun ShadeRoot(
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> (opacity * 0.36f).coerceIn(0.12f, 0.45f)
                     else -> (opacity * 0.65f).coerceIn(0.25f, 0.75f)
                 }
-                val dragFraction = (kotlin.math.abs(dragOffset.value) / screenHeightPx).coerceIn(0f, 1f)
-                // One UI 9 cosine scrim attenuation curve: preserves visual focus before wallpaper reveal
-                val cosineFactor = kotlin.math.cos((Math.PI / 2.0) * Math.pow(dragFraction.toDouble(), 1.35)).toFloat()
-                val liveScrimAlpha = (baseScrimAlpha * cosineFactor * cosineFactor).coerceIn(0f, 1f)
-                val panelScale = (1f - 0.075f * Math.pow(dragFraction.toDouble(), 1.25).toFloat()).coerceIn(0.92f, 1f)
+                // Read only in the draw phase (drawBehind / graphicsLayer), never in composition:
+                // reading the moving offset here recomposed the whole shade on every frame of a pull.
+                fun dragFraction(): Float = (kotlin.math.abs(dragOffset.value) / screenHeightPx).coerceIn(0f, 1f)
 
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = liveScrimAlpha))
+                        .drawBehind {
+                            // One UI 9 cosine scrim attenuation curve: preserves visual focus before wallpaper reveal
+                            val cosineFactor = kotlin.math.cos((Math.PI / 2.0) * Math.pow(dragFraction().toDouble(), 1.35)).toFloat()
+                            val alpha = (baseScrimAlpha * cosineFactor * cosineFactor).coerceIn(0f, 1f)
+                            if (alpha > 0f) drawRect(Color.Black.copy(alpha = alpha))
+                        }
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -695,8 +733,12 @@ fun ShadeRoot(
                                     }
                                 }
                             }
-                            .offset { IntOffset(0, dragOffset.value.roundToInt()) }
+                            // Moved and scaled on the GPU layer only: no relayout per frame.
                             .graphicsLayer {
+                                translationY = dragOffset.value
+                                val panelScale = if (scaleOnDrag) {
+                                    (1f - 0.075f * Math.pow(dragFraction().toDouble(), 1.25).toFloat()).coerceIn(0.92f, 1f)
+                                } else 1f
                                 scaleX = panelScale
                                 scaleY = panelScale
                                 transformOrigin = TransformOrigin(0.5f, 0f)
@@ -788,6 +830,15 @@ fun ShadeRoot(
                                         } catch (_: Exception) {}
                                     },
                                     onLockScreen = { viewModel.lockScreen() },
+                                    // Plus: the active apps button sits in the header's middle.
+                                    centerBottom = if (plusActiveApps) {
+                                        {
+                                            com.supershade.plus.HeaderActiveAppsButton(
+                                                apps = activeApps,
+                                                onClick = { showActiveApps = true },
+                                            )
+                                        }
+                                    } else null,
                                 )
                             }
                         }
@@ -798,6 +849,8 @@ fun ShadeRoot(
                                 apps = activeApps,
                                 onOpenActiveApps = { showActiveApps = true },
                                 showPrivacy = plusPrivacy,
+                                // The header has its own button, except in the Pixel header.
+                                showActiveApps = state.theme == ShadeTheme.Pixel,
                             )
                         }
 
@@ -812,7 +865,7 @@ fun ShadeRoot(
                                     .fillMaxWidth()
                                     .nestedScroll(nestedScrollConnection)
                                     .verticalScroll(rememberScrollState(), enabled = !isEditingTiles),
-                                verticalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(2.dp)),
                             ) {
                                 if (state.theme == ShadeTheme.Pixel) {
                                     // ── Pixel Material Expressive Layout in Together Mode ──
@@ -936,7 +989,7 @@ fun ShadeRoot(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .padding(horizontal = 8.dp, vertical = 4.dp),
-                                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                                            verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(4.dp)),
                                         ) {
                                             BrightnessSlider(
                                                 brightness = state.brightness,
@@ -1138,7 +1191,7 @@ fun ShadeRoot(
                                         .fillMaxSize()
                                         .nestedScroll(nestedScrollConnection)
                                         .verticalScroll(rememberScrollState()),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                                    verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(4.dp)),
                                 ) {
                                     if (state.theme == ShadeTheme.Pixel) {
                                         PixelQuickSettingsGrid(
@@ -1217,7 +1270,7 @@ fun ShadeRoot(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .padding(horizontal = 8.dp, vertical = 6.dp),
-                                                verticalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(6.dp)),
                                             ) {
                                                 BrightnessSlider(
                                                     brightness = state.brightness,
@@ -1381,7 +1434,13 @@ fun ShadeRoot(
                         }
 
                         // Bottom drag-handle — swipe up to dismiss with spring physics, or tap for fast quick-close
-                        val handlePullProgress = (-dragOffset.value / dismissThresholdPx).coerceIn(0f, 1.5f)
+                        // Derived and stepped: only the steps recompose, not every frame of a drag.
+                        val handlePullProgress by remember(dismissThresholdPx) {
+                            derivedStateOf {
+                                val raw = (-dragOffset.value / dismissThresholdPx).coerceIn(0f, 1.5f)
+                                kotlin.math.round(raw * 10f) / 10f
+                            }
+                        }
                         val animatedHandleWidth by animateDpAsState(
                             targetValue = (44 + 24 * handlePullProgress).dp,
                             animationSpec = spring(
@@ -1540,3 +1599,20 @@ private fun Modifier.openMediaOnTap(onOpen: () -> Unit): Modifier = clickable(
     onClickLabel = "Open app",
     onClick = onOpen,
 )
+
+/**
+ * Springs the shade to fully open (0) and stops right there: it can't overshoot past the top and
+ * bounce back down. The upper bound is lifted again afterwards, for the overscroll rubber band.
+ */
+private suspend fun settleOpen(
+    offset: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    spec: androidx.compose.animation.core.AnimationSpec<Float>,
+    initialVelocity: Float,
+) {
+    try {
+        if (offset.value <= 0f) offset.updateBounds(upperBound = 0f)
+        offset.animateTo(0f, spec, initialVelocity)
+    } finally {
+        offset.updateBounds(upperBound = null)
+    }
+}

@@ -730,7 +730,7 @@ fun OneUi9MediaCard(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = com.supershade.plus.gap(6.dp))
             .shadow(elevation = 6.dp, shape = cardShape, clip = false)
             .clip(cardShape)
             .background(animatedSurface)
@@ -1290,7 +1290,7 @@ fun NothingMediaCard(
         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = com.supershade.plus.gap(6.dp)),
     ) {
         if (mediaCollapsed) {
             Row(
@@ -1665,7 +1665,7 @@ fun CyberpunkMediaCard(
         border = BorderStroke(1.5.dp, Color(0xFF00F0FF)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = com.supershade.plus.gap(6.dp)),
     ) {
         if (mediaCollapsed) {
             Row(
@@ -2035,7 +2035,7 @@ fun PureMaterialMediaCard(
         border = getCardBorder(alpha = 0.25f),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp),
+            .padding(horizontal = 14.dp, vertical = com.supershade.plus.gap(6.dp)),
     ) {
         Column(
             modifier = Modifier

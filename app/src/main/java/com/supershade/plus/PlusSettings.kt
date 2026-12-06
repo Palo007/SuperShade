@@ -27,6 +27,9 @@ object PlusSettings {
     const val AMBIENT_GLOW = "ambient_glow"
     const val PRIVACY_CHIPS = "privacy_chips"
     const val ACTIVE_APPS = "active_apps_button"
+    const val NETWORK_SPEED = "network_speed"
+    const val SPACING = "shade_spacing_percent"
+    const val HIDE_SYSTEM_POPUPS = "hide_system_popups"
     const val MINIMAL_SLIDERS = "minimal_sliders"
     const val ONEUI_VERTICAL_SLIDERS = "oneui_vertical_sliders"
     const val ONEUI_CATEGORY_TABS = "oneui_category_tabs"
@@ -62,6 +65,18 @@ object PlusSettings {
 
     /** The "active apps" button, and the list of background apps with Stop. */
     fun activeApps(context: Context) = prefs(context).getBoolean(ACTIVE_APPS, true)
+
+    /**
+     * The system's own pop-up notifications are turned off while SuperShade runs (with Shizuku),
+     * so only SuperShade's pop-ups show. They come back when SuperShade is turned off.
+     */
+    fun hideSystemPopups(context: Context) = prefs(context).getBoolean(HIDE_SYSTEM_POPUPS, true)
+
+    /** The gaps between the shade's parts, in percent of the original spacing (0 to 150). */
+    fun spacing(context: Context) = prefs(context).getInt(SPACING, 50).coerceIn(0, 150)
+
+    /** The download and upload speed under the clock in the shade's header. */
+    fun networkSpeed(context: Context) = prefs(context).getBoolean(NETWORK_SPEED, true)
 
     /** Spicy Lyrics' live activity in the shade (with Spicy Lyrics Plus installed). */
     fun spicyLiveActivity(context: Context) = prefs(context).getBoolean(SPICY_LIVE_ACTIVITY, true)

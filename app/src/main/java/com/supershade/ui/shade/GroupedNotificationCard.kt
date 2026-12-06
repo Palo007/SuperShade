@@ -193,9 +193,18 @@ fun GroupedNotificationCard(
             else -> MaterialTheme.colorScheme.surfaceContainer
         }
 
+        // The stack edges peek out below the card. They get their own room in the layout, so with
+        // tight spacing they don't sit on (or look stuck behind) the next notification.
+        val ghostRoom = when {
+            expanded || shadeTheme is ShadeTheme.Pixel || shadeTheme is ShadeTheme.PureMaterial -> 0.dp
+            group.notifications.size >= 3 -> 8.dp
+            group.notifications.size >= 2 -> 4.dp
+            else -> 0.dp
+        }
         Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .padding(bottom = ghostRoom)
                 .graphicsLayer {
                     scaleX = cardScale
                     scaleY = cardScale

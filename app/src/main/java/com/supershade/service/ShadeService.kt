@@ -25,6 +25,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
@@ -58,6 +59,11 @@ class ShadeService : Service() {
     private val windowManager: ShadeWindowManager by inject()
     private val headsUpOverlay: HeadsUpOverlay by inject()
     private var gestureOverlay: GestureOverlay? = null
+    // Plus: whether SuperShade turned the system's pop-ups off. Saved, so a restarted service
+    // still knows to turn them back on.
+    private var systemPopupsHidden: Boolean
+        get() = com.supershade.plus.PlusSettings.prefs(this).getBoolean("system_popups_hidden_by_us", false)
+        set(value) { com.supershade.plus.PlusSettings.prefs(this).edit().putBoolean("system_popups_hidden_by_us", value).commit() }
 
     companion object {
         const val CHANNEL_ID = "supershade_service"
@@ -194,6 +200,27 @@ class ShadeService : Service() {
             .onEach { touchable -> gestureOverlay?.setTouchable(touchable) }
             .launchIn(scope)
 
+        // Plus: the system's own pop-ups are off while SuperShade runs (setting on), so each
+        // notification pops up once, from SuperShade. Re-applied when Shizuku (re)connects.
+        combine(
+            settings.isActive,
+            com.supershade.plus.PlusSettings.changes(this)
+                .filter { it == com.supershade.plus.PlusSettings.HIDE_SYSTEM_POPUPS }
+                .map { Unit }
+                .onStart { emit(Unit) },
+            governor.isCommanderConnected,
+        ) { active, _, _ -> active && com.supershade.plus.PlusSettings.hideSystemPopups(this) }
+            .onEach { hide ->
+                if (!governor.canRunPrivileged) return@onEach
+                if (hide) {
+                    if (governor.setSystemHeadsUp(enabled = false)) systemPopupsHidden = true
+                } else if (systemPopupsHidden) {
+                    // Only give back what SuperShade took: a phone set this way by hand stays so.
+                    if (governor.setSystemHeadsUp(enabled = true)) systemPopupsHidden = false
+                }
+            }
+            .launchIn(scope)
+
         // Start the Shizuku UserService so tile-click and status-bar commands work.
         governor.bindService()
 
@@ -249,6 +276,8 @@ class ShadeService : Service() {
 
         // Re-enable the native system status bar synchronously before unbinding service.
         governor.enableExpansionBlocking()
+        // Plus: and the system's own pop-ups.
+        if (systemPopupsHidden) governor.setSystemHeadsUpBlocking(enabled = true)
 
         // Tear down the Shizuku UserService and clean up binder listeners.
         governor.unbindService()
