@@ -23,6 +23,7 @@ class TileToggler(
 ) {
     private val coroutineScope = CoroutineScope(Dispatchers.IO)
     @Volatile private var preferredTorchLevel: Int = 3
+    private val a11yTiles = AccessibilityTileLauncher(context)
 
     init {
         settings?.let { s ->
@@ -49,7 +50,18 @@ class TileToggler(
         tileRepo?.setTileActiveOptimistic(tile.id, newState)
 
         try {
+            val a11yService = a11yTiles.serviceForTile(tile.componentName)
             when {
+                // Accessibility service tiles (Select to Speak...): SystemUI drops click-tile for them
+                // while its panel is closed, so start the service's shortcut directly.
+                a11yService != null -> {
+                    if (a11yTiles.launch(a11yService)) {
+                        leftShade = true
+                    } else {
+                        governor.clickTile(tile.componentName!!)
+                    }
+                }
+
                 // Plus: SystemUI's own recorder can't be clicked from outside; record through Shizuku instead.
                 id.contains("screenrecord") || id.contains("screen_record") -> {
                     val recording = com.supershade.plus.ScreenRecorder.toggle(context, governor)
