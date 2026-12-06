@@ -96,7 +96,7 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
             var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
             SwitchRow(
                 "Pop-ups come out of the camera",
-                "Notification and media pop-ups pour out from behind the camera, like a window coming out of the macOS Dock. Off: they slide down.",
+                "Experimental: pop-ups pour out from behind the camera. On some phones the animation stalls, leaving the pop-up see-through and cut off. Off (default): they slide down.",
                 genie,
             ) {
                 genie = it
@@ -191,7 +191,7 @@ fun PopupBlurSetting() {
     var blur by remember { mutableIntStateOf(PlusSettings.popupBlur(context)) }
     SliderRow(
         "Frosted glass blur strength",
-        if (blur == 0) "Off: pop-ups leave the screen behind them sharp" else "$blur% blur behind notification and media pop-ups",
+        if (blur == 0) "Off: the screen behind a pop-up stays sharp" else "$blur%: Android blurs the whole screen behind a pop-up, not just the card",
         blur, 0..100,
     ) {
         blur = it

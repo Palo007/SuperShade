@@ -119,6 +119,9 @@ class ShadeService : Service() {
             },
         )
 
+        // Plus: a pull down on a pop-up opens the shade.
+        headsUpOverlay.onPullDown = { shadeViewModel.open(false) }
+
         // Show peek cards for new notifications when the shade panel is closed.
         notificationRepo.newNotifications
             .onEach { notification ->

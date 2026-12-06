@@ -92,6 +92,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -163,6 +164,30 @@ class HeadsUpOverlay(
     private var currentLifecycleOwner: HeadsUpLifecycleOwner? = null
     private var currentDismissToken: Any? = null
 
+    /**
+     * Every pop-up window still on screen. Normally just the current one; any older one left
+     * behind (it would sit there frozen and untouchable) is swept away with it.
+     */
+    private val liveViews = mutableListOf<Pair<ComposeView, HeadsUpLifecycleOwner>>()
+
+    /** Whether a pop-up is on screen: the swipe-down strip steps aside so the pop-up gets its touches. */
+    private val _showing = kotlinx.coroutines.flow.MutableStateFlow(false)
+    val showing: kotlinx.coroutines.flow.StateFlow<Boolean> = _showing
+
+    /** A pull down on a pop-up opens the shade. Set by the shade service. */
+    @Volatile var onPullDown: (() -> Unit)? = null
+
+    // Both the shade service and the accessibility service post each notification: one pop-up, not two.
+    private var lastShownKey: String? = null
+    private var lastShownAtMs = 0L
+
+    /** (Re)arms the auto-dismiss: a touch on the pop-up extends it instead of cancelling it for good. */
+    private fun scheduleDismiss(ms: Long) {
+        val token = Any()
+        currentDismissToken = token
+        handler.postDelayed({ if (currentDismissToken === token) dismissCurrent() }, ms)
+    }
+
     // Cached so the first frame of a popup already has the right look (no flash of the default).
     @Volatile private var popupStyle = PopupStyle.MATCH_THEME
     @Volatile private var popupOpacity = 0.9f
@@ -184,17 +209,18 @@ class HeadsUpOverlay(
     private var lastMedia: (() -> Unit)? = null
     private var mediaPopupShowing = false
 
-    /** Blur only helps see-through styles; opaque or black cards skip it. */
+    /**
+     * Android's blur-behind blurs the WHOLE screen behind a pop-up, not just the card, which made
+     * the screen look covered. So pop-ups don't blur, unless the Frosted glass style's blur
+     * strength is turned up (off by default).
+     */
     private fun applyPopupWindowStyle(style: PopupStyle) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val blur = style == PopupStyle.MATCH_THEME || style == PopupStyle.GLASS
-        // Plus: on the Frosted glass style the radius follows the blur-strength setting
-        // (percent of SS2's own radius; default 100 keeps today's look, 0 turns the blur off).
         val baseRadius = (22 * context.resources.displayMetrics.density).toInt().coerceIn(50, 90)
         val radius = if (style == PopupStyle.GLASS) {
             baseRadius * com.supershade.plus.PlusSettings.popupBlur(context) / 100
-        } else baseRadius
-        val on = blur && radius > 0
+        } else 0
+        val on = radius > 0
         params.flags = if (on) params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
         else params.flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
         params.blurBehindRadius = radius
@@ -217,7 +243,7 @@ class HeadsUpOverlay(
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             @Suppress("DEPRECATION")
-            flags = flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
+            flags = flags and WindowManager.LayoutParams.FLAG_BLUR_BEHIND.inv()
             val density = context.resources.displayMetrics.density
             blurBehindRadius = (22 * density).toInt().coerceIn(50, 90)
         }
@@ -228,14 +254,22 @@ class HeadsUpOverlay(
      */
     fun show(notification: ShadeNotification, autoDismissMs: Long = 4_500L) {
         handler.post {
+            val nowMs = android.os.SystemClock.uptimeMillis()
+            if (notification.key == lastShownKey && nowMs - lastShownAtMs < 1_200L) return@post
+            lastShownKey = notification.key
+            lastShownAtMs = nowMs
             dismissCurrent()
             val style = popupStyle
-            val opacity = popupOpacity
+            // With no blur behind it a see-through card is hard to read over the app, so it stays
+            // nearly opaque; the opacity setting applies in full only with the glass blur on.
+            val blurOn = style == PopupStyle.GLASS && com.supershade.plus.PlusSettings.popupBlur(context) > 0
+            val opacity = if (blurOn) popupOpacity else maxOf(popupOpacity, 0.92f)
             applyPopupWindowStyle(style)
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
 
-            val view = ComposeView(context).apply {
+            lateinit var view: ComposeView
+            view = ComposeView(context).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeViewModelStoreOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
@@ -302,8 +336,15 @@ class HeadsUpOverlay(
                                     handler.post { dismissCurrent() }
                                 },
                                 onPauseAutoDismiss = {
-                                    // Plus: only the auto-dismiss is cancelled; queued show() posts stay.
-                                    currentDismissToken = null
+                                    // Touched: stays a while longer, but never for good (a cancelled
+                                    // touch used to leave it up until the next pop-up).
+                                    handler.post { if (currentView === view) scheduleDismiss(15_000L) }
+                                },
+                                onPullDown = {
+                                    handler.post {
+                                        dismissCurrent()
+                                        onPullDown?.invoke()
+                                    }
                                 },
                             )
                           }
@@ -314,6 +355,8 @@ class HeadsUpOverlay(
             currentView = view
             try {
                 wm.addView(view, params)
+                liveViews += view to owner
+                _showing.value = true
             } catch (_: Exception) {
                 owner.destroy()
                 currentView = null
@@ -352,7 +395,8 @@ class HeadsUpOverlay(
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
 
-            val view = ComposeView(context).apply {
+            lateinit var view: ComposeView
+            view = ComposeView(context).apply {
                 setViewTreeLifecycleOwner(owner)
                 setViewTreeViewModelStoreOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
@@ -422,8 +466,8 @@ class HeadsUpOverlay(
                                     handler.post { dismissCurrent() }
                                 },
                                 onPauseAutoDismiss = {
-                                    // Plus: only the auto-dismiss is cancelled; queued show() posts stay.
-                                    currentDismissToken = null
+                                    // A pinned one has no timer; else touched means a while longer, never for good.
+                                    handler.post { if (currentView === view && !mediaPinned) scheduleDismiss(15_000L) }
                                 },
                             )
                         }
@@ -433,6 +477,8 @@ class HeadsUpOverlay(
             currentView = view
             try {
                 wm.addView(view, params)
+                liveViews += view to owner
+                _showing.value = true
             } catch (_: Exception) {
                 owner.destroy()
                 currentView = null
@@ -469,16 +515,34 @@ class HeadsUpOverlay(
         dismissCurrent()
     }
 
+    /** The swipe-down strip reaches the status bar plus this much; the card starts just below it. */
+    @Composable
+    private fun popupTopGap(): androidx.compose.ui.unit.Dp {
+        val ctx = LocalContext.current
+        return remember(ctx) { (com.supershade.plus.PlusSettings.zoneExtraDp(ctx) + 4).dp }
+    }
+
     private fun dismissCurrent() {
+        currentDismissToken = null
         currentView?.let { view ->
             try {
-                wm.removeView(view)
+                wm.removeViewImmediate(view)
             } catch (_: Exception) {}
             currentView = null
         }
+        // Any pop-up left behind goes too: its window is removed before its lifecycle ends, so
+        // nothing is ever left on screen frozen.
+        liveViews.toList().forEach { (view, owner) ->
+            if (view.isAttachedToWindow) {
+                try { wm.removeViewImmediate(view) } catch (_: Exception) {}
+            }
+            owner.destroy()
+        }
+        liveViews.clear()
         mediaPopupShowing = false
         currentLifecycleOwner?.destroy()
         currentLifecycleOwner = null
+        _showing.value = false
     }
 
     // ---------------------------------------------------------------------------
@@ -496,6 +560,7 @@ class HeadsUpOverlay(
         onDismiss: () -> Unit,
         onSnooze: (Long) -> Unit,
         onPauseAutoDismiss: () -> Unit,
+        onPullDown: () -> Unit = {},
     ) {
         val ctx = LocalContext.current
         val haptic = LocalHapticFeedback.current
@@ -553,7 +618,10 @@ class HeadsUpOverlay(
         val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
             visible = visible,
-            modifier = if (genie) Modifier.genieReveal() else Modifier,
+            // The window wraps its content but Compose doesn't re-lay it out when the card grows
+            // after its first frame (it was cut off at the bottom): tell it to.
+            modifier = (if (genie) Modifier.genieReveal() else Modifier)
+                .onSizeChanged { currentView?.requestLayout() },
             enter = if (genie) androidx.compose.animation.EnterTransition.None
             else slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
         ) {
@@ -578,7 +646,10 @@ class HeadsUpOverlay(
             }
             val cardBg = when (style) {
                 PopupStyle.PURE_BLACK -> Color.Black.copy(alpha = opacity)
-                PopupStyle.GLASS -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity * 0.55f)
+                // Without the blur behind it the glass card is denser, so it stays readable.
+                PopupStyle.GLASS -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(
+                    alpha = if (com.supershade.plus.PlusSettings.popupBlur(ctx) > 0) opacity * 0.55f else opacity * 0.9f,
+                )
                 PopupStyle.SOLID -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity)
                 PopupStyle.OUTLINE -> Color(0xFF0B0D10).copy(alpha = opacity * 0.85f)
                 PopupStyle.MATCH_THEME -> when {
@@ -599,7 +670,8 @@ class HeadsUpOverlay(
                     .fillMaxWidth()
                     .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
+                    // Plus: starts below the swipe-down strip, so a swipe on the card reaches the card.
+                    .padding(start = 12.dp, end = 12.dp, top = popupTopGap(), bottom = 6.dp)
                     .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                     .graphicsLayer {
                         val maxDelta = max(abs(offsetX.value) / (dismissThresholdPx * 1.5f), abs(offsetY.value) / (hideThresholdPx * 2f))
@@ -635,7 +707,11 @@ class HeadsUpOverlay(
                                     } else if (isDragging) {
                                         val dy = offsetY.value
                                         val dx = offsetX.value
-                                        if (dy < -hideThresholdPx) {
+                                        if (dy > hideThresholdPx && abs(dx) < dismissThresholdPx) {
+                                            // Plus: pull DOWN opens the shade (the strip steps aside while a pop-up shows).
+                                            haptics.sheetDetent()
+                                            onPullDown()
+                                        } else if (dy < -hideThresholdPx) {
                                             // Swipe UP to hide
                                             haptics.sheetDetent()
                                             scope.launch {
@@ -675,8 +751,8 @@ class HeadsUpOverlay(
                                 if (isDragging && !isSettingsMode && replyingAction == null) {
                                     change.consume()
                                     scope.launch {
-                                        // Allow upward dragging (curY <= 0) and horizontal dragging
-                                        offsetY.snapTo(curY.coerceAtMost(0f))
+                                        // Upward and sideways follow the finger; downward with resistance (pull to open the shade).
+                                        offsetY.snapTo(if (curY > 0f) curY * 0.35f else curY)
                                         offsetX.snapTo(curX)
                                     }
                                 }
@@ -1053,13 +1129,18 @@ class HeadsUpOverlay(
         LaunchedEffect(Unit) { visible = true }
 
         val offsetY = remember { Animatable(0f) }
+        val offsetX = remember { Animatable(0f) }
         val hideThresholdPx = ctx.resources.displayMetrics.density * 36f
+        val sideThresholdPx = ctx.resources.displayMetrics.density * 110f
 
         // Plus: out from behind the camera (Genie), else SS2's own slide-in.
         val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
             visible = visible,
-            modifier = if (genie) Modifier.genieReveal() else Modifier,
+            // The window wraps its content but Compose doesn't re-lay it out when the card grows
+            // after its first frame (it was cut off at the bottom): tell it to.
+            modifier = (if (genie) Modifier.genieReveal() else Modifier)
+                .onSizeChanged { currentView?.requestLayout() },
             enter = if (genie) androidx.compose.animation.EnterTransition.None
             else slideInVertically(tween(260)) { -it } + fadeIn(tween(200)),
         ) {
@@ -1079,7 +1160,7 @@ class HeadsUpOverlay(
             } else when (theme) {
                 is ShadeTheme.Cyberpunk -> Color(0xF0080C14)
                 is ShadeTheme.Nothing -> Color(0xF00A0C0E)
-                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f)
+                else -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f)
             }
 
             Card(
@@ -1091,10 +1172,10 @@ class HeadsUpOverlay(
                     .fillMaxWidth()
                     .displayCutoutPadding()
                     .statusBarsPadding()
-                    .padding(horizontal = 14.dp, vertical = 6.dp)
-                    .offset { IntOffset(0, offsetY.value.roundToInt()) }
+                    .padding(start = 14.dp, end = 14.dp, top = popupTopGap(), bottom = 6.dp)
+                    .offset { IntOffset(offsetX.value.roundToInt(), offsetY.value.roundToInt()) }
                     .graphicsLayer {
-                        val delta = (abs(offsetY.value) / (hideThresholdPx * 2f)).coerceIn(0f, 1f)
+                        val delta = max(abs(offsetY.value) / (hideThresholdPx * 2f), abs(offsetX.value) / (sideThresholdPx * 1.5f)).coerceIn(0f, 1f)
                         alpha = 1f - delta
                     }
                     .pointerInput(Unit) {
@@ -1108,25 +1189,38 @@ class HeadsUpOverlay(
                                 if (!change.pressed) {
                                     if (isDragging) {
                                         val dy = offsetY.value
+                                        val dx = offsetX.value
                                         if (dy < -hideThresholdPx) {
                                             haptics.sheetDetent()
                                             scope.launch {
                                                 offsetY.animateTo(-hideThresholdPx * 3.5f, tween(160))
                                                 onHide()
                                             }
+                                        } else if (abs(dx) >= sideThresholdPx) {
+                                            // Plus: sideways sends it away too.
+                                            haptics.tileToggleOff()
+                                            scope.launch {
+                                                offsetX.animateTo(if (dx > 0) 1400f else -1400f, tween(180))
+                                                onHide()
+                                            }
                                         } else {
                                             scope.launch {
-                                                offsetY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 800f))
+                                                launch { offsetY.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 800f)) }
+                                                launch { offsetX.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 800f)) }
                                             }
                                         }
                                     }
                                     break
                                 }
                                 val dy = change.position.y - down.position.y
-                                if (abs(dy) > 12f) isDragging = true
+                                val dx = change.position.x - down.position.x
+                                if (abs(dy) > 12f || abs(dx) > 12f) isDragging = true
                                 if (isDragging) {
                                     change.consume()
-                                    scope.launch { offsetY.snapTo(dy.coerceAtMost(20f)) }
+                                    scope.launch {
+                                        offsetY.snapTo(dy.coerceAtMost(20f))
+                                        offsetX.snapTo(dx)
+                                    }
                                 }
                             }
                         }

@@ -86,7 +86,7 @@ object PlusSettings {
      * How much a notification or media pop-up blurs the screen behind it, in percent of the
      * original strength. Android blurs the whole screen behind such a window, so it's off by default.
      */
-    fun popupBlur(context: Context) = prefs(context).getInt(POPUP_BLUR, 100).coerceIn(0, 100)
+    fun popupBlur(context: Context) = prefs(context).getInt(POPUP_BLUR, 0).coerceIn(0, 100)
 
     /**
      * How strongly the shade blurs the screen behind it, in percent of the chosen backdrop's own
@@ -115,7 +115,7 @@ object PlusSettings {
     fun notificationVibrate(context: Context) = prefs(context).getBoolean(NOTIFICATION_VIBRATE, false)
 
     /** Pop-ups come out from behind the camera (else they slide down as in the original). */
-    fun popupAnimation(context: Context) = prefs(context).getBoolean(POPUP_ANIMATION, true)
+    fun popupAnimation(context: Context) = prefs(context).getBoolean(POPUP_ANIMATION, false)
 
     fun put(context: Context, key: String, value: Any) {
         prefs(context).edit().apply {
