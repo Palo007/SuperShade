@@ -67,6 +67,20 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 strict = it
                 PlusSettings.put(context, PlusSettings.STRICT_BLOCK, it)
             }
+            Divider()
+            PanelActionRow(
+                "When the system's notification shade opens",
+                "A pull outside the swipe zone or a swipe down on the home screen. SuperShade replaces it a moment after it starts to open.",
+                PlusSettings.SHADE_PANEL_ACTION,
+                PlusSettings.shadePanelAction(context),
+            )
+            Divider()
+            PanelActionRow(
+                "When the system's Control Center opens",
+                "HyperOS only: the quick settings panel it opens from the right side.",
+                PlusSettings.CONTROL_CENTER_ACTION,
+                PlusSettings.controlCenterAction(context),
+            )
         }
         PlusCard("Notifications") {
             var hideSystemPopups by remember { mutableStateOf(PlusSettings.hideSystemPopups(context)) }
@@ -317,6 +331,35 @@ private fun HiddenPlayerRow(packageName: String, subtitle: String, onShow: () ->
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         androidx.compose.material3.TextButton(onClick = onShow) { Text("Show") }
+    }
+}
+
+/** A choice of what opens in place of one of the system's own panels. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun PanelActionRow(title: String, subtitle: String, key: String, initial: String) {
+    val context = LocalContext.current
+    var action by remember { mutableStateOf(initial) }
+    Text(title, style = MaterialTheme.typography.titleSmall)
+    Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        listOf(
+            PlusSettings.PANEL_SUPERSHADE_NOTIFICATIONS to "SuperShade notifications",
+            PlusSettings.PANEL_SUPERSHADE_QS to "SuperShade quick settings",
+            PlusSettings.PANEL_SYSTEM to "Keep the system's",
+        ).forEach { (value, label) ->
+            androidx.compose.material3.FilterChip(
+                selected = action == value,
+                onClick = {
+                    action = value
+                    PlusSettings.put(context, key, value)
+                },
+                label = { Text(label) },
+            )
+        }
     }
 }
 

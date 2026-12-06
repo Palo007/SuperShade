@@ -257,23 +257,21 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 if (now - lastShadeOpenTimeMs < 2000L) return
                 try {
                     val windowList = try { windows } catch (t: Throwable) { null } ?: emptyList()
-                    val isSystemShadeVisible = windowList.any { w ->
-                        try {
-                            w.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM &&
-                                w.title?.toString() == "NotificationShade" &&
-                                w.layer >= 2
-                        } catch (t: Throwable) { false }
-                    }
-                    if (isSystemShadeVisible && com.supershade.plus.PlusSettings.strictBlock(this)) {
+                    val panel = findSystemPanel(windowList) ?: return
+                    if (com.supershade.plus.PlusSettings.strictBlock(this)) {
                         // Plus: the system's shade isn't allowed open at all.
                         scope.launch { governor.collapse() }
                     }
-                    if (isSystemShadeVisible) {
-                        lastShadeOpenTimeMs = now
-                        android.util.Log.d("SuperShadeA11y", "Intercepted native NotificationShade window expansion")
-                        redirectSystemShade()
-                    }
-                } catch (t: Throwable) {}
+                    val controlCenter = isControlCenter(panel)
+                    val action = if (controlCenter) com.supershade.plus.PlusSettings.controlCenterAction(this)
+                        else com.supershade.plus.PlusSettings.shadePanelAction(this)
+                    android.util.Log.d("SuperShadeA11y", "System panel opened (controlCenter=$controlCenter) -> $action")
+                    if (action == com.supershade.plus.PlusSettings.PANEL_SYSTEM) return
+                    lastShadeOpenTimeMs = now
+                    redirectSystemShade(expandQs = action == com.supershade.plus.PlusSettings.PANEL_SUPERSHADE_QS)
+                } catch (t: Throwable) {
+                    android.util.Log.w("SuperShadeA11y", "System panel check failed", t)
+                }
             }
 
             // Strictly filter TYPE_WINDOW_STATE_CHANGED to genuine shade controllers
@@ -385,11 +383,61 @@ class SuperShadeAccessibilityService : AccessibilityService() {
      * The accessibility dismiss action runs in-process, so it lands much sooner than
      * spawning `cmd statusbar collapse` through Shizuku; the shell collapse stays as backup.
      */
-    private fun redirectSystemShade() {
+    private fun redirectSystemShade(expandQs: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (_: Exception) {}
         }
-        openSuperShade(expandQs = false)
+        openSuperShade(expandQs = expandQs)
+    }
+
+    /**
+     * The system's notification panel, if it's open. AOSP and One UI name its window
+     * "NotificationShade"; HyperOS leaves it unnamed, so there it's the SystemUI window that
+     * fills the screen (closed, it shrinks to the dynamic island). Never on the lock screen,
+     * where that same window is the keyguard.
+     */
+    private fun findSystemPanel(windowList: List<android.view.accessibility.AccessibilityWindowInfo>): android.view.accessibility.AccessibilityWindowInfo? {
+        val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+        if (keyguard?.isKeyguardLocked == true) return null
+        val metrics = resources.displayMetrics
+        val bounds = android.graphics.Rect()
+        return windowList.firstOrNull { w ->
+            try {
+                if (w.type != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) return@firstOrNull false
+                if (w.title?.toString() == "NotificationShade") return@firstOrNull w.layer >= 2
+                if (!w.title.isNullOrEmpty()) return@firstOrNull false
+                w.getBoundsInScreen(bounds)
+                val fills = bounds.top <= 0 && bounds.width() >= metrics.widthPixels * 9 / 10 &&
+                    bounds.height() >= metrics.heightPixels * 85 / 100
+                fills && w.root?.packageName == "com.android.systemui"
+            } catch (_: Throwable) { false }
+        }
+    }
+
+    /**
+     * Whether the open HyperOS panel is Control Center rather than the notification shade,
+     * judged by the view ids inside it. Logs what it saw so the rule can be checked on a device.
+     */
+    private fun isControlCenter(panel: android.view.accessibility.AccessibilityWindowInfo): Boolean {
+        val root = try { panel.root } catch (_: Throwable) { null } ?: return false
+        val ids = LinkedHashSet<String>()
+        val queue = ArrayDeque<Pair<android.view.accessibility.AccessibilityNodeInfo, Int>>()
+        queue.add(root to 0)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < 400) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            val id = node.viewIdResourceName
+            if (id != null) ids += id.substringAfter(":id/") + (if (node.isVisibleToUser) "" else "(hidden)")
+            if (depth < 12) for (i in 0 until node.childCount) node.getChild(i)?.let { queue.add(it to depth + 1) }
+        }
+        android.util.Log.v("SuperShadeA11yDiag", "panel nodes=$visited ids=${ids.joinToString(",")}")
+        val visible = ids.filterNot { it.endsWith("(hidden)") }
+        // HyperOS 4: Control Center holds main_panel_container and big_tile; the notification shade
+        // holds notification_stack_scroller (both carry normal_control_center_carrier_view).
+        val cc = visible.any { it == "main_panel_container" || it == "big_tile" || it.startsWith("control_center") }
+        val notif = visible.any { it.contains("notification_stack", true) || it.contains("notification_panel", true) }
+        return cc && !notif
     }
 
     /**

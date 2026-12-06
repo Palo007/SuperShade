@@ -19,6 +19,11 @@ object PlusSettings {
     const val ISLAND_GAP = "gesture_island_gap"
     const val ZONE_EXTRA_DP = "gesture_zone_extra_dp"
     const val STRICT_BLOCK = "strict_block_system_shade"
+    const val SHADE_PANEL_ACTION = "system_shade_action"
+    const val CONTROL_CENTER_ACTION = "control_center_action"
+    const val PANEL_SUPERSHADE_NOTIFICATIONS = "supershade_notifications"
+    const val PANEL_SUPERSHADE_QS = "supershade_quick_settings"
+    const val PANEL_SYSTEM = "system"
     const val POPUP_BLUR = "popup_blur_percent"
     const val SWIPE_SENSITIVITY = "swipe_dismiss_sensitivity"
     const val NOTIFICATION_VIBRATE = "notification_vibrate"
@@ -126,6 +131,21 @@ object PlusSettings {
 
     /** Shizuku keeps the system's own shade from opening at all, re-asserting it and closing it if it slips open. */
     fun strictBlock(context: Context) = prefs(context).getBoolean(STRICT_BLOCK, false)
+
+    /**
+     * What happens when the system's own notification shade opens anyway (a pull outside the zone,
+     * a swipe down on the home screen, a key): SuperShade opens on its notifications or its quick
+     * settings and the system's shade closes at once, or the system's shade stays.
+     */
+    fun shadePanelAction(context: Context) = panelAction(context, SHADE_PANEL_ACTION, PANEL_SUPERSHADE_NOTIFICATIONS)
+
+    /** The same for HyperOS's Control Center; it stays by default. */
+    fun controlCenterAction(context: Context) = panelAction(context, CONTROL_CENTER_ACTION, PANEL_SYSTEM)
+
+    private fun panelAction(context: Context, key: String, default: String): String =
+        prefs(context).getString(key, default)
+            ?.takeIf { it == PANEL_SUPERSHADE_NOTIFICATIONS || it == PANEL_SUPERSHADE_QS || it == PANEL_SYSTEM }
+            ?: default
 
     /**
      * How much a notification or media pop-up blurs the screen behind it, in percent of the
