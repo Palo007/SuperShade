@@ -164,8 +164,11 @@ class ShadeService : Service() {
                     mediaPopupJob = scope.launch {
                         kotlinx.coroutines.delay(1_200L)
                         val now = shadeViewModel.state.value.media
+                        // Not while the player itself is on screen: you just started it there.
+                        val playerOnScreen = now != null &&
+                            governor.foregroundPackage() == now.packageName
                         if (now != null && now.isPlaying && now.title == media.title &&
-                            !shadeViewModel.state.value.isOpen
+                            !shadeViewModel.state.value.isOpen && !playerOnScreen
                         ) {
                             headsUpOverlay.showMedia(
                                 media = now,

@@ -139,6 +139,15 @@ class StatusBarGovernor(
         } catch (e: Exception) { "" }
     }
 
+    /**
+     * The app on screen (the top resumed activity's package), or null without Shizuku.
+     * Used so the media pop-up doesn't announce a song in the very app you're looking at.
+     */
+    suspend fun foregroundPackage(): String? {
+        val out = runShellOutput("sh", "-c", "dumpsys activity activities | grep -m2 -E 'topResumedActivity|mResumedActivity'")
+        return Regex("""\su\d+\s+([a-zA-Z0-9._]+)/""").find(out)?.groupValues?.get(1)
+    }
+
     /** A place [pkg]'s media can play: phone speaker, earbuds, a cast device. */
     data class AudioOutput(val id: String, val name: String, val type: Int, val selected: Boolean) {
         val isBluetooth get() = type == TYPE_BLUETOOTH_A2DP || type == TYPE_BLE_HEADSET || type == TYPE_HEARING_AID
