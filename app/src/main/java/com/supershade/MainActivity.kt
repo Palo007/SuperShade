@@ -73,6 +73,8 @@ class MainActivity : ComponentActivity() {
             val backdropTheme by settings.backdropTheme.collectAsState(initial = BackdropTheme.FROSTED_GLASS)
             val backdropOpacity by settings.backdropOpacity.collectAsState(initial = 0.78f)
             val notificationDensity by settings.notificationDensity.collectAsState(initial = com.supershade.settings.NotificationDensity.BALANCED)
+            val fontScale by settings.fontScale.collectAsState(initial = 1f)
+            val bodyLines by settings.bodyLines.collectAsState(initial = 3)
             val isActive by settings.isActive.collectAsState(initial = false)
             val blockSystemShade by settings.blockSystemShade.collectAsState(initial = true)
             val tileShape by settings.tileShape.collectAsState(initial = com.supershade.settings.TileShape.SQUIRCLE)
@@ -171,6 +173,10 @@ class MainActivity : ComponentActivity() {
                             superHaptics.sliderTick()
                             scope.launch { settings.setNotificationDensity(newDensity) }
                         },
+                        fontScale = fontScale,
+                        onFontScaleChange = { scope.launch { settings.setFontScale(it) } },
+                        bodyLines = bodyLines,
+                        onBodyLinesChange = { scope.launch { settings.setBodyLines(it) } },
                         classificationMode = classificationMode,
                         onClassificationModeChange = { mode ->
                             superHaptics.lightTap()

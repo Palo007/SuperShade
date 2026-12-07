@@ -236,6 +236,13 @@ class ShadeViewModel(
             .onEach { density -> _state.update { it.copy(notificationDensity = density) } }
             .launchIn(viewModelScope)
 
+        settings.fontScale
+            .onEach { v -> _state.update { it.copy(fontScale = v) } }
+            .launchIn(viewModelScope)
+        settings.bodyLines
+            .onEach { v -> _state.update { it.copy(bodyLines = v) } }
+            .launchIn(viewModelScope)
+
         settings.deviceControlMode
             .onEach { mode -> _state.update { it.copy(deviceControlMode = mode) } }
             .launchIn(viewModelScope)

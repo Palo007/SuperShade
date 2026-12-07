@@ -113,6 +113,9 @@ import com.supershade.ui.theme.LocalShadeShapeScheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
+/** Collapsed body line count, set from Settings → Notifications. */
+val LocalNotificationBodyLines = androidx.compose.runtime.compositionLocalOf { 3 }
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun NotificationCard(
@@ -607,7 +610,7 @@ fun NotificationCard(
                                     text = displayText,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (expanded) Int.MAX_VALUE else 3,
+                                    maxLines = if (expanded) Int.MAX_VALUE else LocalNotificationBodyLines.current,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }

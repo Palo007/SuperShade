@@ -173,6 +173,10 @@ fun SettingsScreen(
     backdropOpacity: Float = 0.78f,
     notificationDensity: NotificationDensity = NotificationDensity.BALANCED,
     onNotificationDensityChange: (NotificationDensity) -> Unit = {},
+    fontScale: Float = 1f,
+    onFontScaleChange: (Float) -> Unit = {},
+    bodyLines: Int = 3,
+    onBodyLinesChange: (Int) -> Unit = {},
     classificationMode: ClassificationMode = ClassificationMode.ONE_UI,
     onClassificationModeChange: (ClassificationMode) -> Unit = {},
     showCategoryBar: Boolean = true,
@@ -2870,6 +2874,40 @@ fun SettingsScreen(
                             }
                         }
                     }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
+
+                // Text size
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Text size: ${(fontScale * 100).toInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "Scales all text in the shade, for easier reading.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = fontScale,
+                        onValueChange = { onFontScaleChange((Math.round(it * 20f) / 20f)) },
+                        valueRange = 0.8f..1.8f,
+                        steps = 19,
+                    )
+                }
+
+                // Message preview length
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Message preview: $bodyLines lines", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text(
+                        "How many lines of an e-mail or message are shown before you expand it.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Slider(
+                        value = bodyLines.toFloat(),
+                        onValueChange = { onBodyLinesChange(it.toInt()) },
+                        valueRange = 1f..12f,
+                        steps = 10,
+                    )
                 }
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))

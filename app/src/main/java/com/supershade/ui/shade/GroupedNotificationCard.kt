@@ -545,7 +545,7 @@ fun GroupedNotificationCard(
                                             text = preview.text,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            maxLines = 2,
+                                            maxLines = LocalNotificationBodyLines.current,
                                             overflow = TextOverflow.Ellipsis,
                                         )
                                     }

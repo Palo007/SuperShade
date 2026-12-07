@@ -527,6 +527,14 @@ fun ShadeRoot(
         com.supershade.plus.LocalShadeSpacing provides plusSpacing,
     ) {
         // Plus: Liquid Glass turns the cards to glass inside the theme.
+        val baseDensity = LocalDensity.current
+        val scaledDensity = remember(baseDensity, state.fontScale) {
+            androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale * state.fontScale)
+        }
+        CompositionLocalProvider(
+            LocalDensity provides scaledDensity,
+            com.supershade.ui.shade.LocalNotificationBodyLines provides state.bodyLines,
+        ) {
         themeWrapper { com.supershade.plus.LiquidGlass(backdropTheme == BackdropTheme.LIQUID_GLASS) {
             Box(modifier = Modifier.fillMaxSize()) {
                 // Dimmer scrim — tapping it dismisses the shade.
@@ -1688,6 +1696,7 @@ fun ShadeRoot(
                 onUnsnooze = { viewModel.unsnoozeNotification(it) },
             )
         } }
+        }
     }
 }
 

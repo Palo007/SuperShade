@@ -47,9 +47,13 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         ?: notification.tickerText?.toString()
         ?: ""
 
-    val rawText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
-        ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-        ?: extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n")
+    // Mail and other big-text / inbox styles carry the full body in BIG_TEXT or TEXT_LINES;
+    // EXTRA_TEXT is only the one-line preview. Use the longest of them.
+    val rawText = listOfNotNull(
+        extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+        extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n"),
+        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+    ).filter { it.isNotBlank() }.maxByOrNull { it.length }
         ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
         ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         ?: ""

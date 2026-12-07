@@ -269,6 +269,8 @@ class ShadeSettings(private val context: Context) {
         private val HAPTIC_STRENGTH_KEY = stringPreferencesKey("haptic_strength")
         private val OHO_AUTO_LINK_KEY = booleanPreferencesKey("oho_auto_link")
         private val POPUP_STYLE_KEY = stringPreferencesKey("popup_style")
+        private val FONT_SCALE_KEY = floatPreferencesKey("shade_font_scale")
+        private val BODY_LINES_KEY = intPreferencesKey("notification_body_lines")
         private val POPUP_OPACITY_KEY = floatPreferencesKey("popup_opacity")
         private val TORCH_STRENGTH_LEVEL_KEY = intPreferencesKey("torch_strength_level")
         private val CARD_BORDER_WIDTH_KEY = stringPreferencesKey("card_border_width")
@@ -310,6 +312,14 @@ class ShadeSettings(private val context: Context) {
             else -> ShadeTheme.OneUI
         }
     }
+
+    /** Multiplier for all text in the shade (0.8..1.8). */
+    val fontScale: Flow<Float> = context.dataStore.data.map { (it[FONT_SCALE_KEY] ?: 1f).coerceIn(0.8f, 1.8f) }
+    suspend fun setFontScale(v: Float) { context.dataStore.edit { it[FONT_SCALE_KEY] = v.coerceIn(0.8f, 1.8f) } }
+
+    /** Lines of notification body shown when collapsed (1..12). */
+    val bodyLines: Flow<Int> = context.dataStore.data.map { (it[BODY_LINES_KEY] ?: 3).coerceIn(1, 12) }
+    suspend fun setBodyLines(v: Int) { context.dataStore.edit { it[BODY_LINES_KEY] = v.coerceIn(1, 12) } }
 
     val notificationDensity: Flow<NotificationDensity> = context.dataStore.data.map { prefs ->
         when (prefs[NOTIFICATION_DENSITY_KEY]) {
