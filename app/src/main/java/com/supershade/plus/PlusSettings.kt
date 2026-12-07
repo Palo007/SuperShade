@@ -45,6 +45,10 @@ object PlusSettings {
     const val VOLUME_SKIP_MS = "volume_long_press_ms"
     const val VOLUME_SKIP_TOAST = "volume_long_press_toast"
     val VOLUME_SKIP_KEYS = setOf(VOLUME_SKIP, VOLUME_SKIP_MS, VOLUME_SKIP_TOAST)
+    const val BACK_DOUBLE_TAP = "back_double_tap_shade"
+    const val BACK_DOUBLE_TAP_MS = "back_double_tap_ms"
+    const val SHADE_SCROLL_CLOSE = "shade_scroll_close_sensitivity"
+    const val SHADE_SCROLL_CLOSE_AT_END_ONLY = "shade_scroll_close_at_end_only"
 
     const val MEDIA_CARD = "media_card_mode"
     const val MEDIA_CARD_FULL = "full"
@@ -218,6 +222,21 @@ object PlusSettings {
 
     /** Show a short "Next track" / "Previous track" message on a skip. */
     fun volumeSkipToast(context: Context) = prefs(context).getBoolean(VOLUME_SKIP_TOAST, true)
+
+    /** Double-tap Back opens SuperShade. Every Back waits [backDoubleTapMs] for a second tap. */
+    fun backDoubleTap(context: Context) = prefs(context).getBoolean(BACK_DOUBLE_TAP, false)
+
+    /** How long a Back waits for a second tap, in ms. */
+    fun backDoubleTapMs(context: Context) = prefs(context).getInt(BACK_DOUBLE_TAP_MS, 250).coerceIn(100, 600)
+
+    /**
+     * How readily scrolling the shade's list past its end closes the shade: 0 never, 50 the
+     * original, 100 the lightest touch.
+     */
+    fun shadeScrollClose(context: Context) = prefs(context).getInt(SHADE_SCROLL_CLOSE, 50).coerceIn(0, 100)
+
+    /** Scrolling past the end closes the shade only if the list was already at its end when the swipe began. */
+    fun shadeScrollCloseAtEndOnly(context: Context) = prefs(context).getBoolean(SHADE_SCROLL_CLOSE_AT_END_ONLY, true)
 
     fun put(context: Context, key: String, value: Any) {
         prefs(context).edit().apply {

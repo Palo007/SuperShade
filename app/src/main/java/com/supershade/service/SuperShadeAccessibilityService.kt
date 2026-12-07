@@ -86,6 +86,25 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         )
     }
 
+    /** Plus: double-tap Back opens SuperShade. */
+    private val backDoubleTap by lazy {
+        com.supershade.plus.BackDoubleTap(
+            service = this,
+            canStart = {
+                isSuperShadeActive && !shadeViewModel.state.value.isOpen && !shadeWindowManager.isShowing() &&
+                    getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true
+            },
+            onDoubleTap = { openSuperShadeFromReceiver(expandQs = false) },
+        )
+    }
+    private val backHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private val backRefresh = Runnable { backDoubleTap.refresh() }
+    /** Plus: re-place the Back overlay once the windows settle (nav bar shown, hidden, rotated). */
+    private fun scheduleBackRefresh() {
+        backHandler.removeCallbacks(backRefresh)
+        backHandler.postDelayed(backRefresh, 150L)
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -99,6 +118,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             .map { it.isOpen }
             .distinctUntilChanged()
             .onEach { isOpen ->
+                scheduleBackRefresh()
                 if (isOpen) shadeWindowManager.show() else {
                     shadeWindowManager.hide()
                     ensureSystemPanelGone()
@@ -142,7 +162,12 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                     governor.restoreSystemStatusBar()
                 }
                 homeSwipe.refresh(active)
+                scheduleBackRefresh()
             }
+            .launchIn(scope)
+        com.supershade.plus.PlusSettings.changes(this)
+            .filter { it == com.supershade.plus.PlusSettings.BACK_DOUBLE_TAP }
+            .onEach { scheduleBackRefresh() }
             .launchIn(scope)
 
         // Plus: the home screen swipe needs the Shizuku helper; (re)start it when the helper connects.
@@ -291,6 +316,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             // Guard: require isActive + layer >= 3 to avoid false positives from transient UI.
             // Debounce: skip re-triggers within 2 s of a previous open.
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                scheduleBackRefresh()
                 // Plus: HyperOS's launcher sends no window-state event, so tell the home screen from the window list.
                 appInFront()?.let { homeSwipe.setHomeInFront(it in homePackages()) }
                 if (shadeViewModel.state.value.isOpen) return
@@ -662,6 +688,12 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
+    /** `adb shell dumpsys activity service com.supershade.debug/com.supershade.service.SuperShadeAccessibilityService` */
+    override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
+        writer.println("active=$isSuperShadeActive open=${shadeViewModel.state.value.isOpen}")
+        backDoubleTap.dump(writer)
+    }
+
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (isSuperShadeActive || touchCaptureView != null) {
@@ -672,12 +704,16 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         volumeSkip.accessibilityConnected = false
+        backHandler.removeCallbacks(backRefresh)
+        backDoubleTap.detach()
         return super.onUnbind(intent)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         volumeSkip.accessibilityConnected = false
+        backHandler.removeCallbacks(backRefresh)
+        backDoubleTap.detach()
         homeKeyReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         homeKeyReceiver = null
         detachAccessibilityTouchCapture()

@@ -128,6 +128,33 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.SWIPE_SENSITIVITY, it)
             }
             Divider()
+            var scrollClose by remember { mutableIntStateOf(PlusSettings.shadeScrollClose(context)) }
+            SliderRow(
+                "Close the shade by scrolling past the end",
+                when {
+                    scrollClose == 0 -> "Off: scrolling the list never closes the shade (swipe up on the handle or an empty area)"
+                    scrollClose < 35 -> "Low: a long, deliberate pull past the end"
+                    scrollClose < 65 -> "Medium: as in the original"
+                    else -> "High: a short flick past the end closes it"
+                },
+                scrollClose, 0..100,
+            ) {
+                scrollClose = it
+                PlusSettings.put(context, PlusSettings.SHADE_SCROLL_CLOSE, it)
+            }
+            if (scrollClose > 0) {
+                Divider()
+                var atEndOnly by remember { mutableStateOf(PlusSettings.shadeScrollCloseAtEndOnly(context)) }
+                SwitchRow(
+                    "Only if the list was already at the end",
+                    "A swipe that scrolls the notifications and then runs into the end never closes the shade; start a new swipe to close it.",
+                    atEndOnly,
+                ) {
+                    atEndOnly = it
+                    PlusSettings.put(context, PlusSettings.SHADE_SCROLL_CLOSE_AT_END_ONLY, it)
+                }
+            }
+            Divider()
             var buzz by remember { mutableStateOf(PlusSettings.notificationVibrate(context)) }
             SwitchRow(
                 "Vibrate for notifications",
@@ -172,6 +199,29 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 SwitchRow("Show a message", "A short \"Next track\" or \"Previous track\" on screen.", toast) {
                     toast = it
                     PlusSettings.put(context, PlusSettings.VOLUME_SKIP_TOAST, it)
+                }
+            }
+        }
+        PlusCard("Back button") {
+            var backTap by remember { mutableStateOf(PlusSettings.backDoubleTap(context)) }
+            SwitchRow(
+                "Double-tap Back opens the shade",
+                "With 3-button navigation, tap Back twice quickly to open SuperShade. " +
+                    "A single Back then waits a moment to see if a second tap follows. Not for gesture navigation.",
+                backTap,
+            ) {
+                backTap = it
+                PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP, it)
+            }
+            if (backTap) {
+                Divider()
+                var tapMs by remember { mutableIntStateOf(PlusSettings.backDoubleTapMs(context)) }
+                SliderRow(
+                    "Wait for a second tap",
+                    "$tapMs ms: a single Back is this much slower. Shorter needs a quicker double tap.",
+                    tapMs, 100..600, { PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP_MS, tapMs) },
+                ) {
+                    tapMs = (it / 10) * 10
                 }
             }
         }

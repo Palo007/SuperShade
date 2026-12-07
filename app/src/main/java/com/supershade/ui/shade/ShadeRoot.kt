@@ -404,7 +404,16 @@ fun ShadeRoot(
     var overscrollPulling by remember { mutableStateOf(false) }
     var overscrollTarget by remember { mutableStateOf(0f) }
 
-    val nestedScrollConnection = remember(isTogether, isQsExpanded, activePanel, isEditingTiles) {
+    // Plus: how easily scrolling past the end of the list closes the shade (0 = never, 50 = as
+    // before), and whether a swipe that already scrolled the list may carry on into closing.
+    val scrollCloseLevel = remember(context) { com.supershade.plus.PlusSettings.shadeScrollClose(context) }
+    val scrollCloseAtEndOnly = remember(context) { com.supershade.plus.PlusSettings.shadeScrollCloseAtEndOnly(context) }
+    // 50 -> 1.0 (today's feel), 1 -> ~2.8 (harder), 100 -> ~0.35 (easier).
+    val scrollCloseFactor = Math.pow(2.0, ((0.5f - scrollCloseLevel / 100f) * 3f).toDouble()).toFloat()
+    // Set once the list itself scrolled during this touch; cleared when the finger lifts.
+    var listScrolledThisGesture by remember { mutableStateOf(false) }
+
+    val nestedScrollConnection = remember(isTogether, isQsExpanded, activePanel, isEditingTiles, scrollCloseLevel, scrollCloseAtEndOnly) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (isEditingTiles) return Offset.Zero
@@ -430,15 +439,20 @@ fun ShadeRoot(
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (isEditingTiles) return Offset.Zero
                 val dy = available.y
-                // The list hit its end while the finger keeps going up: lift the shade 1:1.
-                if (dy < 0f && source == NestedScrollSource.UserInput && isSettled) {
+                if (source == NestedScrollSource.UserInput && consumed.y != 0f) listScrolledThisGesture = true
+                // The list hit its end while the finger keeps going up: lift the shade. Not when
+                // it is switched off, or (at-end-only) when this same swipe already scrolled the list.
+                if (dy < 0f && source == NestedScrollSource.UserInput && isSettled && scrollCloseLevel > 0 &&
+                    (overscrollPulling || !(scrollCloseAtEndOnly && listScrolledThisGesture))
+                ) {
+                    val distance = dismissThresholdPx * scrollCloseFactor
                     if (!overscrollPulling) {
                         overscrollPulling = true
                         overscrollTarget = dragOffset.value.coerceAtMost(0f)
                     }
                     val before = overscrollTarget
                     overscrollTarget = (overscrollTarget + dy).coerceAtLeast(-screenHeightPx)
-                    if (before >= -dismissThresholdPx && overscrollTarget < -dismissThresholdPx) haptics.sheetDetent()
+                    if (before >= -distance && overscrollTarget < -distance) haptics.sheetDetent()
                     val next = overscrollTarget
                     coroutineScope.launch { dragOffset.snapTo(next) }
                     return Offset(0f, dy)
@@ -453,12 +467,16 @@ fun ShadeRoot(
             }
 
             override suspend fun onPreFling(available: Velocity): Velocity {
+                // The finger is up (Compose calls this on every drag end, cancelled ones too):
+                // the next swipe starts fresh.
+                listScrolledThisGesture = false
                 if (!overscrollPulling) return Velocity.Zero
                 overscrollPulling = false
                 val v = available.y
                 val lifted = overscrollTarget
                 overscrollTarget = 0f
-                val close = lifted < -dismissThresholdPx || (v < -velocityThresholdPxPerSec && lifted < -(16f * density.density))
+                val close = lifted < -dismissThresholdPx * scrollCloseFactor ||
+                    (v < -velocityThresholdPxPerSec * scrollCloseFactor && lifted < -(16f * density.density * scrollCloseFactor))
                 if (close) {
                     haptics.sheetDetent()
                     try {
