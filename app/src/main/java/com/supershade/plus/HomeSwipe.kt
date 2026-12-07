@@ -119,7 +119,20 @@ class HomeSwipe(
         applyBlock()
     }
 
-    /** The app in front changed; [home] is true for a home launcher. */
+    /**
+     * The window list changed (the accessibility service saw it). Re-reads the lock state here
+     * instead of trusting the screen broadcasts alone: HyperOS can hold back SuperShade's
+     * broadcasts for hours, and a missed USER_PRESENT left the block off after every unlock.
+     */
+    fun windowsChanged() = recheckLock()
+
+    private fun recheckLock() {
+        val now = !isLocked()
+        if (now == unlocked) return
+        unlocked = now
+        applyBlock()
+    }
+
     /** The accessibility service saw no system panel on screen. */
     fun systemPanelGone() {
         if (!passThrough || fingerDown) return
@@ -136,6 +149,12 @@ class HomeSwipe(
             handedToSystem = false
         }
         applyBlock()
+    }
+
+    fun dump(w: java.io.PrintWriter) {
+        w.println("homeSwipe wanted=$wanted watching=$watching home=$homeInFront unlocked=$unlocked " +
+            "passThrough=$passThrough handed=$handedToSystem applied=${appliedFlags.first.toString(16)}/${appliedFlags.second.toString(16)} " +
+            "lastActive=$lastActive takesShade=${takesShade()} takesCc=${takesControlCenter()} locked=${isLocked()}")
     }
 
     /** SuperShade is going away: stop watching and lift the block. */
@@ -237,6 +256,7 @@ class HomeSwipe(
         when (action) {
             ACTION_DOWN -> {
                 resetFinger()
+                recheckLock() // last chance to block before the launcher hands this swipe over
                 downOnRight = if (maxX > 0 && rotation() == Surface.ROTATION_0) rawX > maxX / 2 else null
                 // A swipe toward a system panel the user keeps: lift the block now, before the
                 // launcher hands the swipe over (HyperOS opens no panel at all while it's blocked).

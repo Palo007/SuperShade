@@ -319,6 +319,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 scheduleBackRefresh()
                 // Plus: HyperOS's launcher sends no window-state event, so tell the home screen from the window list.
                 appInFront()?.let { homeSwipe.setHomeInFront(it in homePackages()) }
+                homeSwipe.windowsChanged()
                 if (shadeViewModel.state.value.isOpen) return
                 // Debounce: don't re-trigger if we just opened within 2 s
                 val now = System.currentTimeMillis()
@@ -692,6 +693,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     override fun dump(fd: java.io.FileDescriptor?, writer: java.io.PrintWriter, args: Array<out String>?) {
         writer.println("active=$isSuperShadeActive open=${shadeViewModel.state.value.isOpen}")
         backDoubleTap.dump(writer)
+        homeSwipe.dump(writer)
+        writer.println("appInFront=${appInFront()} homes=${homePackages()}")
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
