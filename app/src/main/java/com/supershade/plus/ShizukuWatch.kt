@@ -103,7 +103,7 @@ class ShizukuWatch(
             if (features.isEmpty() || !PlusSettings.shizukuWarning(context)) null
             else problem(helper)?.let { p ->
                 // Only the home swipe needs the helper; the rest still work without it.
-                p to if (p == Problem.HELPER_NOT_CONNECTED) listOf("the home screen swipe") else features
+                p to if (p == Problem.HELPER_NOT_CONNECTED) helperFeatures() else features
             }
         }
             // Shizuku and package-manager calls: keep them off the main thread.
@@ -136,10 +136,10 @@ class ShizukuWatch(
     }
 
     private fun problem(helperConnected: Boolean): Problem? = when {
-        // The home swipe runs only through SuperShade's Shizuku helper; the rest fall back
+        // The home swipe and volume skip run only through SuperShade's Shizuku helper; the rest fall back
         // to plain Shizuku shell commands.
         connector.hasPermission() ->
-            if (!helperConnected && homeSwipeWanted()) Problem.HELPER_NOT_CONNECTED else null
+            if (!helperConnected && helperFeatures().isNotEmpty()) Problem.HELPER_NOT_CONNECTED else null
         runCatching { rikka.shizuku.Shizuku.pingBinder() }.getOrDefault(false) -> Problem.NO_PERMISSION
         !connector.isInstalled() -> Problem.NOT_INSTALLED
         else -> Problem.NOT_RUNNING
@@ -151,6 +151,13 @@ class ShizukuWatch(
         if (PlusSettings.strictBlock(context)) add("never letting the system shade open")
         if (homeSwipeWanted()) add("the home screen swipe")
         if (PlusSettings.hideSystemPopups(context)) add("hiding the system's pop-ups")
+        if (PlusSettings.volumeSkip(context)) add("long-press track skip with the screen off")
+    }
+
+    /** The enabled features that run only through SuperShade's Shizuku helper. */
+    private fun helperFeatures(): List<String> = buildList {
+        if (homeSwipeWanted()) add("the home screen swipe")
+        if (PlusSettings.volumeSkip(context)) add("long-press track skip with the screen off")
     }
 
     /** Same conditions as [HomeSwipe.refresh], minus the helper. */
@@ -233,6 +240,7 @@ class ShizukuWatch(
             PlusSettings.HOME_SWIPE_DIRECT,
             PlusSettings.HIDE_SYSTEM_POPUPS,
             PlusSettings.SHIZUKU_WARNING,
+            PlusSettings.VOLUME_SKIP,
             PlusSettings.SHADE_PANEL_ACTION,
             PlusSettings.CONTROL_CENTER_ACTION,
         )
