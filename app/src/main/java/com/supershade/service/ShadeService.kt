@@ -59,6 +59,7 @@ class ShadeService : Service() {
     private val windowManager: ShadeWindowManager by inject()
     private val headsUpOverlay: HeadsUpOverlay by inject()
     private var gestureOverlay: GestureOverlay? = null
+    private var shizukuWatch: com.supershade.plus.ShizukuWatch? = null
     // Plus: whether SuperShade turned the system's pop-ups off. Saved, so a restarted service
     // still knows to turn them back on.
     private var systemPopupsHidden: Boolean
@@ -227,6 +228,9 @@ class ShadeService : Service() {
         // Start the Shizuku UserService so tile-click and status-bar commands work.
         governor.bindService()
 
+        // Plus: warn when a setting needs Shizuku but it isn't running or allowed.
+        shizukuWatch = com.supershade.plus.ShizukuWatch(this, connector, governor, settings).also { it.start(scope) }
+
         // Stop foreground service whenever SuperShade is disabled.
         settings.isActive
             .distinctUntilChanged()
@@ -272,6 +276,8 @@ class ShadeService : Service() {
     override fun onDestroy() {
         super.onDestroy()
         com.supershade.plus.StrictBlock.stop(this)
+        shizukuWatch?.stop()
+        shizukuWatch = null
         gestureOverlay?.detach()
         gestureOverlay = null
         headsUpOverlay.destroy()

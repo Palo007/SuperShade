@@ -104,6 +104,16 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.HIDE_SYSTEM_POPUPS, it)
             }
             Divider()
+            var shizukuWarning by remember { mutableStateOf(PlusSettings.shizukuWarning(context)) }
+            SwitchRow(
+                "Warn when Shizuku isn't running",
+                "A notification when a setting that needs Shizuku (blocking the system shade, the home screen swipe, hiding the system's pop-ups) is on but Shizuku, ShizukuPlus or Shevery isn't running or hasn't allowed SuperShade.",
+                shizukuWarning,
+            ) {
+                shizukuWarning = it
+                PlusSettings.put(context, PlusSettings.SHIZUKU_WARNING, it)
+            }
+            Divider()
             var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
             SliderRow(
                 "Swipe-to-dismiss sensitivity",

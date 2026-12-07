@@ -40,6 +40,7 @@ object PlusSettings {
     const val ONEUI_VERTICAL_SLIDERS = "oneui_vertical_sliders"
     const val ONEUI_CATEGORY_TABS = "oneui_category_tabs"
     const val TILE_CASCADE = "tile_cascade"
+    const val SHIZUKU_WARNING = "shizuku_warning"
 
     const val MEDIA_CARD = "media_card_mode"
     const val MEDIA_CARD_FULL = "full"
@@ -201,6 +202,9 @@ object PlusSettings {
 
     /** Pop-ups come out from behind the camera (else they slide down as in the original). */
     fun popupAnimation(context: Context) = prefs(context).getBoolean(POPUP_ANIMATION, false)
+
+    /** Warn with a notification when a setting needs Shizuku but it isn't running. */
+    fun shizukuWarning(context: Context) = prefs(context).getBoolean(SHIZUKU_WARNING, true)
 
     fun put(context: Context, key: String, value: Any) {
         prefs(context).edit().apply {
