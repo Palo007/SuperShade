@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -910,10 +911,10 @@ private fun ConnectivityWideCardBody(
         color = containerColor,
         border = borderStroke,
         modifier = modifier
-            .height(66.dp)
+            .heightIn(min = 66.dp)
             .graphicsLayer { scaleX = cardScale; scaleY = cardScale },
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = Modifier.fillMaxWidth().heightIn(min = 66.dp), contentAlignment = Alignment.CenterStart) {
             if (tile.isActive && LocalBackdropTheme.current == BackdropTheme.LIQUID_GLASS) {
                 Box(
                     modifier = Modifier
@@ -933,7 +934,7 @@ private fun ConnectivityWideCardBody(
             }
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .fillMaxWidth()
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp),

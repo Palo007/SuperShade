@@ -2878,17 +2878,20 @@ fun SettingsScreen(
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.20f))
 
-                // Text size
+                // Text size: shown live while dragging, saved when the finger lifts.
+                var fontScaleDrag by remember(fontScale) { mutableFloatStateOf(fontScale) }
+                var bodyLinesDrag by remember(bodyLines) { mutableFloatStateOf(bodyLines.toFloat()) }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Text size: ${(fontScale * 100).toInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text("Text size: ${(fontScaleDrag * 100).roundToInt()}%", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                     Text(
                         "Scales all text in the shade, for easier reading.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Slider(
-                        value = fontScale,
-                        onValueChange = { onFontScaleChange((Math.round(it * 20f) / 20f)) },
+                        value = fontScaleDrag,
+                        onValueChange = { fontScaleDrag = (it * 20f).roundToInt() / 20f },
+                        onValueChangeFinished = { onFontScaleChange(fontScaleDrag) },
                         valueRange = 0.8f..1.8f,
                         steps = 19,
                     )
@@ -2896,15 +2899,16 @@ fun SettingsScreen(
 
                 // Message preview length
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text("Message preview: $bodyLines lines", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+                    Text("Message preview: ${bodyLinesDrag.roundToInt()} lines", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
                     Text(
                         "How many lines of an e-mail or message are shown before you expand it.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Slider(
-                        value = bodyLines.toFloat(),
-                        onValueChange = { onBodyLinesChange(it.toInt()) },
+                        value = bodyLinesDrag,
+                        onValueChange = { bodyLinesDrag = it },
+                        onValueChangeFinished = { onBodyLinesChange(bodyLinesDrag.roundToInt()) },
                         valueRange = 1f..12f,
                         steps = 10,
                     )

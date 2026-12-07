@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -248,7 +249,7 @@ private fun OneUIPillButton(
         color = MaterialTheme.colorScheme.surfaceContainer.copy(alpha = if (isEditing) 0.40f else 0.55f),
         border = getCardBorder(alpha = if (isEditing) 0.50f else 0.35f),
         modifier = modifier
-            .height(44.dp)
+            .heightIn(min = 44.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale

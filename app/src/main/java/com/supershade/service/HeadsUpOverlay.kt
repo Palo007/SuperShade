@@ -41,6 +41,7 @@ import androidx.compose.foundation.BorderStroke
 import com.supershade.ui.theme.getCardBorder
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.CompositionLocalProvider
 import com.supershade.haptics.LocalSuperHaptics
 import com.supershade.haptics.SuperHaptics
@@ -121,6 +122,7 @@ import com.supershade.domain.notification.NotificationRepository
 import com.supershade.domain.notification.model.NotificationAction
 import com.supershade.domain.notification.model.ShadeNotification
 import com.supershade.settings.ShadeSettings
+import com.supershade.ui.shade.withTextScale
 import com.supershade.settings.PopupStyle
 import com.supershade.plus.genieReveal
 import kotlinx.coroutines.flow.launchIn
@@ -191,6 +193,9 @@ class HeadsUpOverlay(
     // Cached so the first frame of a popup already has the right look (no flash of the default).
     @Volatile private var popupStyle = PopupStyle.MATCH_THEME
     @Volatile private var popupOpacity = 0.9f
+    // Text size and preview length from Settings → Notifications (cached for the same reason).
+    @Volatile private var popupFontScale = 1f
+    @Volatile private var popupBodyLines = 3
 
     /**
      * Whether SuperShade is switched on. The accessibility service outlives the on/off switch, so
@@ -203,6 +208,8 @@ class HeadsUpOverlay(
         settings?.let { s ->
             s.popupStyle.onEach { popupStyle = it }.launchIn(prefsScope)
             s.popupOpacity.onEach { popupOpacity = it }.launchIn(prefsScope)
+            s.fontScale.onEach { popupFontScale = it }.launchIn(prefsScope)
+            s.bodyLines.onEach { popupBodyLines = it }.launchIn(prefsScope)
             s.isActive.onEach { on ->
                 active = on
                 if (!on) handler.post { dismissCurrent() }
@@ -321,12 +328,9 @@ class HeadsUpOverlay(
 
                     val superHaptics = remember { SuperHaptics(context) }
                     // Text size and preview length from Settings → Notifications.
-                    val popupFontScale by produceState(1f) { settings?.fontScale?.collect { value = it } }
-                    val popupBodyLines by produceState(3) { settings?.bodyLines?.collect { value = it } }
                     val baseDensity = androidx.compose.ui.platform.LocalDensity.current
-                    val scaledDensity = remember(baseDensity, popupFontScale) {
-                        androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale * popupFontScale)
-                    }
+                    val textScale = popupFontScale
+                    val scaledDensity = remember(baseDensity, textScale) { baseDensity.withTextScale(textScale) }
                     CompositionLocalProvider(
                         LocalShadeTheme provides activeTheme,
                         LocalSuperHaptics provides superHaptics,
@@ -457,9 +461,13 @@ class HeadsUpOverlay(
                     }
 
                     val superHaptics = remember { SuperHaptics(context) }
+                    val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+                    val textScale = popupFontScale
+                    val scaledDensity = remember(baseDensity, textScale) { baseDensity.withTextScale(textScale) }
                     CompositionLocalProvider(
                         LocalShadeTheme provides activeTheme,
                         LocalSuperHaptics provides superHaptics,
+                        androidx.compose.ui.platform.LocalDensity provides scaledDensity,
                     ) {
                         themeWrapper {
                             // Plus: follow live media state so icon, progress and title stay current.
@@ -912,7 +920,7 @@ class HeadsUpOverlay(
                                         haptics.lightTap()
                                         onSnooze(duration)
                                     },
-                                    modifier = Modifier.height(28.dp),
+                                    modifier = Modifier.heightIn(min = 28.dp),
                                     shape = RoundedCornerShape(14.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),
                                 ) {
@@ -1038,7 +1046,7 @@ class HeadsUpOverlay(
                                         },
                                         modifier = Modifier
                                             .weight(1f)
-                                            .height(36.dp),
+                                            .heightIn(min = 36.dp),
                                         shape = actionShape,
                                         border = actionBorder,
                                         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 2.dp),

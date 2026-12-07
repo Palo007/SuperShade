@@ -924,7 +924,7 @@ private fun DismissedNotificationCard(
                             fontFamily = if (theme is ShadeTheme.Cyberpunk) FontFamily.Monospace else FontFamily.Default,
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = maxOf(2, LocalNotificationBodyLines.current),
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -1093,7 +1093,7 @@ fun SnoozedNotificationCard(
                             fontFamily = if (theme is ShadeTheme.Cyberpunk) FontFamily.Monospace else FontFamily.Default,
                         ),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
+                        maxLines = maxOf(2, LocalNotificationBodyLines.current),
                         overflow = TextOverflow.Ellipsis,
                     )
                 }

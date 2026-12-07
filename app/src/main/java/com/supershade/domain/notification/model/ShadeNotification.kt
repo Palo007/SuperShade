@@ -40,6 +40,8 @@ data class NotificationAction(
     val replyInput: android.app.RemoteInput? = null,
 )
 
+private const val MAX_TEXT_CHARS = 2000
+
 fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNotification {
     val extras = notification.extras
     val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -49,14 +51,28 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
 
     // Mail and other big-text / inbox styles carry the full body in BIG_TEXT or TEXT_LINES;
     // EXTRA_TEXT is only the one-line preview. Use the longest of them.
-    val rawText = listOfNotNull(
+    val shortText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
+    val longText = listOfNotNull(
         extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
         extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)?.joinToString("\n"),
-        extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+        shortText,
     ).filter { it.isNotBlank() }.maxByOrNull { it.length }
+    // Keep the one-line subject when the long body doesn't already include it.
+    val shortTrimmed = shortText?.trim().orEmpty()
+    val combinedText = when {
+        longText == null -> null
+        shortTrimmed.isNotEmpty() && !longText.contains(shortTrimmed, ignoreCase = true) ->
+            shortTrimmed + "\n" + longText
+        else -> longText
+    }
+    val rawText = (combinedText
         ?: extras.getCharSequence(Notification.EXTRA_SUMMARY_TEXT)?.toString()
         ?: extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
-        ?: ""
+        ?: "").trim().let { if (it.length > MAX_TEXT_CHARS) it.take(MAX_TEXT_CHARS) + "\u2026" else it }
+    // OTP / VIP detection only looks at the short preview, never the long body.
+    val detectText = shortText?.takeIf { it.isNotBlank() }
+        ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.takeIf { it.isNotBlank() }
+        ?: rawText
 
     val rawSubText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()
         ?: extras.getCharSequence(Notification.EXTRA_INFO_TEXT)?.toString()
@@ -88,7 +104,7 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         key = key,
         packageName = packageName,
         title = rawTitle.trim(),
-        text = rawText.trim(),
+        text = rawText,
         subText = rawSubText?.trim(),
         category = category,
         smallIcon = notification.smallIcon,
@@ -114,8 +130,8 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         picture = picture,
         channelId = notification.channelId,
         isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) || !isClearable,
-        otpCode = com.supershade.domain.notification.OtpDetector.extractOtp(rawTitle, rawText, rawSubText),
-        isVipAlert = com.supershade.domain.notification.OtpDetector.isVipAlert(rawTitle, rawText, rawSubText),
+        otpCode = com.supershade.domain.notification.OtpDetector.extractOtp(rawTitle, detectText, rawSubText),
+        isVipAlert = com.supershade.domain.notification.OtpDetector.isVipAlert(rawTitle, detectText, rawSubText),
     )
 }
 

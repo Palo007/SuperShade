@@ -528,9 +528,7 @@ fun ShadeRoot(
     ) {
         // Plus: Liquid Glass turns the cards to glass inside the theme.
         val baseDensity = LocalDensity.current
-        val scaledDensity = remember(baseDensity, state.fontScale) {
-            androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale * state.fontScale)
-        }
+        val scaledDensity = remember(baseDensity, state.fontScale) { baseDensity.withTextScale(state.fontScale) }
         CompositionLocalProvider(
             LocalDensity provides scaledDensity,
             com.supershade.ui.shade.LocalNotificationBodyLines provides state.bodyLines,
