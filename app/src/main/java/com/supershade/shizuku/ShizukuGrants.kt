@@ -12,6 +12,8 @@ import android.content.pm.PermissionInfo
  * its accessibility service, Do Not Disturb access, installing its updates, and no battery limits.
  */
 object ShizukuGrants {
+    /** MIUI/HyperOS's own "Autostart" app-op. */
+    const val MIUI_OP_AUTOSTART = "10008"
     class Result(val granted: List<String>, val failed: List<String>)
 
     suspend fun grantAll(context: Context, governor: StatusBarGovernor): Result {
@@ -40,6 +42,8 @@ object ShizukuGrants {
         step("Install updates", "appops", "set", pkg, "REQUEST_INSTALL_PACKAGES", "allow")
         step("Run in the background", "cmd", "deviceidle", "whitelist", "+$pkg")
         step("Unrestricted battery", "appops", "set", pkg, "RUN_ANY_IN_BACKGROUND", "allow")
+        // HyperOS/MIUI: without Autostart the system refuses to bind the notification listener.
+        if (com.supershade.plus.PlusSettings.isHyperOs) step("Autostart", "appops", "set", pkg, MIUI_OP_AUTOSTART, "allow")
         // Notification access and Do Not Disturb access.
         val listener = ComponentName(pkg, "com.supershade.service.NotificationCollector").flattenToString()
         step("Notification access", "cmd", "notification", "allow_listener", listener)

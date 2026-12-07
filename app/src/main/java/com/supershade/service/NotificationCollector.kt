@@ -19,6 +19,9 @@ class NotificationCollector : NotificationListenerService() {
         private const val TAG = "SuperShade/NLS"
         @Volatile var instance: NotificationCollector? = null
             private set
+        private val _connected = kotlinx.coroutines.flow.MutableStateFlow(false)
+        /** Whether the system has SuperShade's listener bound (it can read notifications). */
+        val connected: kotlinx.coroutines.flow.StateFlow<Boolean> = _connected
     }
 
     private val repository: NotificationRepository by inject()
@@ -43,6 +46,7 @@ class NotificationCollector : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         instance = this
+        _connected.value = true
         repository.canceller = { key ->
             try {
                 cancelNotification(key)
@@ -70,6 +74,7 @@ class NotificationCollector : NotificationListenerService() {
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         instance = null
+        _connected.value = false
         repository.canceller = null
         repository.snoozer = null
         repository.clearAller = null

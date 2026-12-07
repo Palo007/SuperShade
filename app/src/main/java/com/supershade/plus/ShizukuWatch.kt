@@ -206,18 +206,24 @@ class ShizukuWatch(
         runCatching { manager.cancel(NOTIFICATION_ID) }
     }
 
-    private fun createChannel() {
-        manager.createNotificationChannel(
-            NotificationChannel(CHANNEL_ID, "Shizuku status", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                description = "Warns when a setting needs Shizuku but Shizuku isn't running"
-                setShowBadge(false)
-                setSound(null, null)
-            }
-        )
-    }
+    private fun createChannel() = createAlertChannel(context)
 
     companion object {
-        const val CHANNEL_ID = "supershade_shizuku_status"
+        /** SuperShade's own warnings (Shizuku, notification access). High: they pop up with sound. */
+        const val CHANNEL_ID = "supershade_alerts"
+        private const val OLD_CHANNEL_ID = "supershade_shizuku_status"
+
+        fun createAlertChannel(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java)
+            // The first version used a quiet channel; a channel's importance can't be raised later.
+            runCatching { manager.deleteNotificationChannel(OLD_CHANNEL_ID) }
+            manager.createNotificationChannel(
+                NotificationChannel(CHANNEL_ID, "SuperShade warnings", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "When something SuperShade needs stops working: Shizuku, notification access"
+                    setShowBadge(false)
+                }
+            )
+        }
         const val NOTIFICATION_ID = 1002
         private const val ACTION_MUTE = "com.supershade.action.MUTE_SHIZUKU_WARNING"
         private const val GRACE_MS = 10_000L

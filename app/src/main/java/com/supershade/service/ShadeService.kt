@@ -60,6 +60,7 @@ class ShadeService : Service() {
     private val headsUpOverlay: HeadsUpOverlay by inject()
     private var gestureOverlay: GestureOverlay? = null
     private var shizukuWatch: com.supershade.plus.ShizukuWatch? = null
+    private var listenerGuard: com.supershade.plus.ListenerGuard? = null
     // Plus: whether SuperShade turned the system's pop-ups off. Saved, so a restarted service
     // still knows to turn them back on.
     private var systemPopupsHidden: Boolean
@@ -206,14 +207,17 @@ class ShadeService : Service() {
 
         // Plus: the system's own pop-ups are off while SuperShade runs (setting on), so each
         // notification pops up once, from SuperShade. Re-applied when Shizuku (re)connects.
+        // While SuperShade can't read notifications it can't pop them up either, so the
+        // system's come back until its listener is bound again (debounced: it rebinds on start).
         combine(
+            com.supershade.service.NotificationCollector.connected.debounce(5_000L),
             settings.isActive,
             com.supershade.plus.PlusSettings.changes(this)
                 .filter { it == com.supershade.plus.PlusSettings.HIDE_SYSTEM_POPUPS }
                 .map { Unit }
                 .onStart { emit(Unit) },
             governor.isCommanderConnected,
-        ) { active, _, _ -> active && com.supershade.plus.PlusSettings.hideSystemPopups(this) }
+        ) { listening, active, _, _ -> listening && active && com.supershade.plus.PlusSettings.hideSystemPopups(this) }
             .onEach { hide ->
                 if (!governor.canRunPrivileged) return@onEach
                 if (hide) {
@@ -230,6 +234,8 @@ class ShadeService : Service() {
 
         // Plus: warn when a setting needs Shizuku but it isn't running or allowed.
         shizukuWatch = com.supershade.plus.ShizukuWatch(this, connector, governor, settings).also { it.start(scope) }
+        // Plus: keep the notification listener bound (HyperOS drops it when Autostart is off).
+        listenerGuard = com.supershade.plus.ListenerGuard(this, governor).also { it.start(scope) }
 
         // Stop foreground service whenever SuperShade is disabled.
         settings.isActive
@@ -278,6 +284,8 @@ class ShadeService : Service() {
         com.supershade.plus.StrictBlock.stop(this)
         shizukuWatch?.stop()
         shizukuWatch = null
+        listenerGuard?.stop()
+        listenerGuard = null
         gestureOverlay?.detach()
         gestureOverlay = null
         headsUpOverlay.destroy()
