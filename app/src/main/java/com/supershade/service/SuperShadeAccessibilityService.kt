@@ -464,7 +464,10 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     /** Packages of every installed home launcher (default one included), looked up once. */
     private fun homePackages(): Set<String> = homePackagesCache ?: try {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+        // Settings' FallbackHome (priority -1000) only covers boot; it isn't a home screen.
+        packageManager.queryIntentActivities(intent, 0)
+            .filter { it.priority >= 0 }
+            .map { it.activityInfo.packageName }.toSet()
             .also { if (it.isNotEmpty()) homePackagesCache = it }
     } catch (_: Throwable) { emptySet() }
 

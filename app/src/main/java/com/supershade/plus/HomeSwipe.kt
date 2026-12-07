@@ -60,6 +60,13 @@ class HomeSwipe(
     private var handedToSystem = false
     /** Where the current finger landed: true for the right half; null if unknown. */
     private var downOnRight: Boolean? = null
+    /**
+     * The finger landed in the status bar on the side of Control Center, which the user keeps.
+     * SystemUI decides at touch-down whether a status bar pull may open a panel, before the lift
+     * of the block can reach it, so HyperOS drops that pull; once the finger moves down, Control
+     * Center is opened directly instead. Holds the landing y, or -1.
+     */
+    private var topEdgeDownY = -1f
 
     /** Touchscreen range from the helper; 0 when it couldn't be read (then the shade just opens). */
     private var maxX = 0
@@ -270,6 +277,7 @@ class HomeSwipe(
                         passThrough = true
                         applyBlock()
                     }
+                    if (keep && downOnRight == true && y <= statusBarHeight() + dp(8f)) topEdgeDownY = y
                 }
                 fingerDown = true
                 lastY = y
@@ -283,6 +291,15 @@ class HomeSwipe(
                 lastY = y
                 lastPointers = pointers
                 addSample(timeUs, y)
+                if (topEdgeDownY >= 0f && y - topEdgeDownY > dp(TOP_EDGE_PULL_DP)) {
+                    topEdgeDownY = -1f
+                    if (passThrough && !handedToSystem && !shadeIsOpen()) {
+                        android.util.Log.d(TAG, "Status bar pull toward the kept Control Center -> opening it")
+                        handedToSystem = true
+                        // Queued after the lift, so the block is gone when this runs.
+                        onHelper { kotlinx.coroutines.runBlocking { governor.expandSettings() } }
+                    }
+                }
                 if (pulling) {
                     lastDistance = (y - originY).coerceAtLeast(0f)
                     onPull(lastDistance)
@@ -335,6 +352,7 @@ class HomeSwipe(
     private fun resetFinger() {
         fingerDown = false
         downOnRight = null
+        topEdgeDownY = -1f
         pulling = false
         lastDistance = 0f
         sampleCount = 0
@@ -372,6 +390,13 @@ class HomeSwipe(
         }
     }
 
+    private fun statusBarHeight(): Int {
+        val id = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (id > 0) context.resources.getDimensionPixelSize(id) else dp(24f).toInt()
+    }
+
+    private fun dp(value: Float) = value * context.resources.displayMetrics.density
+
     @Suppress("DEPRECATION")
     private fun rotation(): Int = try {
         context.getSystemService(WindowManager::class.java)?.defaultDisplay?.rotation ?: Surface.ROTATION_0
@@ -383,6 +408,8 @@ class HomeSwipe(
         private const val ACTION_UP = 1
         private const val ACTION_MOVE = 2
         private const val SAMPLES = 12
+        /** How far a status bar pull toward a kept Control Center goes before it opens, in dp. */
+        private const val TOP_EDGE_PULL_DP = 24f
 
         /** StatusBarManager.DISABLE_EXPAND: no system panel can be pulled down. */
         const val DISABLE_EXPAND = 0x00010000
