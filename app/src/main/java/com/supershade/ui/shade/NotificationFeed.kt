@@ -13,6 +13,12 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -749,69 +755,31 @@ fun NotificationFeed(
             verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(if (compact) 5.dp else 8.dp)),
         ) {
             item(key = "feed_header_row") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 4.dp, vertical = com.supershade.plus.gap(2.dp)),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val countText = if (searchQuery.isNotBlank()) {
-                        "${filteredNotifications.size} of ${notifications.size} notification${if (notifications.size != 1) "s" else ""}"
-                    } else {
-                        "${notifications.size} notification${if (notifications.size != 1) "s" else ""}"
-                    }
-                    Text(
-                        text = countText,
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HeaderActionButton(
-                            icon = Icons.Default.Search,
-                            label = "Search",
-                            isPrimary = isSearchExpanded,
-                            onClick = {
-                                haptics.sheetDetent()
-                                isSearchExpanded = !isSearchExpanded
-                                if (!isSearchExpanded) searchQuery = ""
-                            },
-                        )
-
-                        HeaderActionButton(
-                            icon = Icons.Default.History,
-                            label = "History",
-                            onClick = {
-                                haptics.sheetDetent()
-                                onOpenHistory()
-                            },
-                        )
-
-                        if (clearableFiltered.isNotEmpty()) {
-                            val clearLabel = if (searchQuery.isNotBlank()) {
-                                "Clear (${clearableFiltered.size})"
-                            } else {
-                                "Clear all"
-                            }
-                            HeaderActionButton(
-                                icon = Icons.Default.ClearAll,
-                                label = clearLabel,
-                                isPrimary = true,
-                                onClick = {
-                                    haptics.sheetDetent()
-                                    if (searchQuery.isNotBlank()) {
-                                        clearableFiltered.forEach { onDismiss(it.key) }
-                                    } else {
-                                        onClearAll()
-                                    }
-                                },
-                            )
+                FeedHeaderRow(
+                    totalCount = notifications.size,
+                    filteredCount = filteredNotifications.size,
+                    isFiltering = searchQuery.isNotBlank(),
+                    isSearchExpanded = isSearchExpanded,
+                    clearableCount = clearableFiltered.size,
+                    onToggleSearch = {
+                        haptics.sheetDetent()
+                        isSearchExpanded = !isSearchExpanded
+                        if (!isSearchExpanded) searchQuery = ""
+                    },
+                    onOpenHistory = {
+                        haptics.sheetDetent()
+                        onOpenHistory()
+                    },
+                    onClear = {
+                        haptics.sheetDetent()
+                        if (searchQuery.isNotBlank()) {
+                            clearableFiltered.forEach { onDismiss(it.key) }
+                        } else {
+                            onClearAll()
                         }
-                    }
-                }
+                    },
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = com.supershade.plus.gap(2.dp)),
+                )
             }
 
             if (isSearchExpanded) {
@@ -957,69 +925,31 @@ fun TogetherNotificationFeed(
             verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(if (compact) 5.dp else 8.dp)),
         ) {
             // Header row
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 18.dp, vertical = com.supershade.plus.gap(2.dp)),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                val countText = if (searchQuery.isNotBlank()) {
-                    "${filteredNotifications.size} of ${notifications.size} notification${if (notifications.size != 1) "s" else ""}"
-                } else {
-                    "${notifications.size} notification${if (notifications.size != 1) "s" else ""}"
-                }
-                Text(
-                    text = countText,
-                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    HeaderActionButton(
-                        icon = Icons.Default.Search,
-                        label = "Search",
-                        isPrimary = isSearchExpanded,
-                        onClick = {
-                            haptics.sheetDetent()
-                            isSearchExpanded = !isSearchExpanded
-                            if (!isSearchExpanded) searchQuery = ""
-                        },
-                    )
-
-                    HeaderActionButton(
-                        icon = Icons.Default.History,
-                        label = "History",
-                        onClick = {
-                            haptics.sheetDetent()
-                            onOpenHistory()
-                        },
-                    )
-
-                    if (clearableFiltered.isNotEmpty()) {
-                        val clearLabel = if (searchQuery.isNotBlank()) {
-                            "Clear (${clearableFiltered.size})"
-                        } else {
-                            "Clear all"
-                        }
-                        HeaderActionButton(
-                            icon = Icons.Default.ClearAll,
-                            label = clearLabel,
-                            isPrimary = true,
-                            onClick = {
-                                haptics.sheetDetent()
-                                if (searchQuery.isNotBlank()) {
-                                    clearableFiltered.forEach { onDismiss(it.key) }
-                                } else {
-                                    onClearAll()
-                                }
-                            },
-                        )
+            FeedHeaderRow(
+                totalCount = notifications.size,
+                filteredCount = filteredNotifications.size,
+                isFiltering = searchQuery.isNotBlank(),
+                isSearchExpanded = isSearchExpanded,
+                clearableCount = clearableFiltered.size,
+                onToggleSearch = {
+                    haptics.sheetDetent()
+                    isSearchExpanded = !isSearchExpanded
+                    if (!isSearchExpanded) searchQuery = ""
+                },
+                onOpenHistory = {
+                    haptics.sheetDetent()
+                    onOpenHistory()
+                },
+                onClear = {
+                    haptics.sheetDetent()
+                    if (searchQuery.isNotBlank()) {
+                        clearableFiltered.forEach { onDismiss(it.key) }
+                    } else {
+                        onClearAll()
                     }
-                }
-            }
+                },
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = com.supershade.plus.gap(2.dp)),
+            )
 
             if (isSearchExpanded) {
                 NotificationFeedSearchBar(
@@ -1083,6 +1013,109 @@ fun TogetherNotificationFeed(
     }
 }
 
+private val HeaderPillPadding = 12.dp
+private val HeaderPillIconOnlyPadding = 9.dp
+private val HeaderPillIconSize = 14.dp
+private val HeaderPillIconGap = 5.dp
+private val HeaderPillSpacing = 8.dp
+private val HeaderCountGap = 10.dp
+
+@Composable
+private fun HeaderCountTextStyle() = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium)
+
+@Composable
+private fun HeaderPillTextStyle() = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold)
+
+/**
+ * "N notifications" + Search / History / Clear all. With a large display zoom or font size the
+ * full row no longer fits, so Search and History drop to icon-only pills instead of letting the
+ * labels wrap (which made "Clear all" a tall two-line pill). The count text never wraps either.
+ */
+@Composable
+private fun FeedHeaderRow(
+    totalCount: Int,
+    filteredCount: Int,
+    isFiltering: Boolean,
+    isSearchExpanded: Boolean,
+    clearableCount: Int,
+    onToggleSearch: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val noun = "notification${if (totalCount != 1) "s" else ""}"
+    val countText = if (isFiltering) "$filteredCount of $totalCount $noun" else "$totalCount $noun"
+    val clearLabel = when {
+        clearableCount == 0 -> null
+        isFiltering -> "Clear ($clearableCount)"
+        else -> "Clear all"
+    }
+    val countStyle = HeaderCountTextStyle()
+    val pillStyle = HeaderPillTextStyle()
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val available = maxWidth
+        val compactPills = remember(available, countText, clearLabel, countStyle, pillStyle, density) {
+            with(density) {
+                fun textW(t: String, style: androidx.compose.ui.text.TextStyle) =
+                    measurer.measure(t, style, maxLines = 1, softWrap = false).size.width.toDp()
+                fun pillW(label: String) = HeaderPillPadding * 2 + HeaderPillIconSize + HeaderPillIconGap + textW(label, pillStyle)
+                val labels = listOfNotNull("Search", "History", clearLabel)
+                val needed = textW(countText, countStyle) + HeaderCountGap +
+                    labels.fold(0.dp) { acc, l -> acc + pillW(l) } +
+                    HeaderPillSpacing * (labels.size - 1)
+                needed > available
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = countText,
+                style = countStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = HeaderCountGap),
+            )
+            Row(
+                modifier = Modifier.height(IntrinsicSize.Min),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(HeaderPillSpacing),
+            ) {
+                HeaderActionButton(
+                    icon = Icons.Default.Search,
+                    label = "Search",
+                    isPrimary = isSearchExpanded,
+                    iconOnly = compactPills,
+                    onClick = onToggleSearch,
+                    modifier = Modifier.fillMaxHeight(),
+                )
+                HeaderActionButton(
+                    icon = Icons.Default.History,
+                    label = "History",
+                    iconOnly = compactPills,
+                    onClick = onOpenHistory,
+                    modifier = Modifier.fillMaxHeight(),
+                )
+                if (clearLabel != null) {
+                    HeaderActionButton(
+                        icon = Icons.Default.ClearAll,
+                        label = clearLabel,
+                        isPrimary = true,
+                        onClick = onClear,
+                        modifier = Modifier.fillMaxHeight(),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun HeaderActionButton(
     icon: ImageVector,
@@ -1090,6 +1123,7 @@ private fun HeaderActionButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     isPrimary: Boolean = false,
+    iconOnly: Boolean = false,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
@@ -1128,21 +1162,25 @@ private fun HeaderActionButton(
         },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = if (iconOnly) HeaderPillIconOnlyPadding else HeaderPillPadding, vertical = 5.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(HeaderPillIconGap),
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = null,
+                contentDescription = if (iconOnly) label else null,
                 tint = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(14.dp),
+                modifier = Modifier.size(HeaderPillIconSize),
             )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (!iconOnly) {
+                Text(
+                    text = label,
+                    style = HeaderPillTextStyle(),
+                    color = if (isPrimary) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
         }
     }
     }
