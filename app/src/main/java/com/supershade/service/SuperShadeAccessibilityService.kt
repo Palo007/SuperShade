@@ -67,11 +67,16 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     @Volatile private var currentSplitGestureMode = com.supershade.settings.SplitGestureMode.SEPARATE_70_30
     /** Epoch-ms of the last time SuperShade was opened via TYPE_WINDOWS_CHANGED; used to debounce false triggers. */
     @Volatile private var lastShadeOpenTimeMs = 0L
+    /** Epoch-ms of the last openSuperShade(); stops a launcher event during opening from closing the shade. */
+    @Volatile private var lastOpenCallMs = 0L
+    /** A system panel the user chose to keep (PANEL_SYSTEM) is up; cleared once no panel is found. */
+    @Volatile private var userSystemPanel = false
 
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         android.util.Log.i("SuperShadeA11y", "onServiceConnected: initializing settings observer")
+        registerHomeKeyReceiver()
 
         // Observe isOpen state from ViewModel so opening shade from gesture or system intercept
         // immediately presents the overlay window.
@@ -260,7 +265,14 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 if (now - lastShadeOpenTimeMs < 2000L) return
                 try {
                     val windowList = try { windows } catch (t: Throwable) { null } ?: emptyList()
-                    val panel = findSystemPanel(windowList) ?: return
+                    val panel = findSystemPanel(windowList)
+                    if (panel == null) {
+                        userSystemPanel = false
+                        return
+                    }
+                    // The user is in a system panel they chose (Control Center, or its swipe over
+                    // to the system notifications, or that panel closing on Home): leave it alone.
+                    if (userSystemPanel) return
                     if (com.supershade.plus.PlusSettings.strictBlock(this)) {
                         // Plus: the system's shade isn't allowed open at all.
                         scope.launch { governor.collapse() }
@@ -269,7 +281,12 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                     val action = if (controlCenter) com.supershade.plus.PlusSettings.controlCenterAction(this)
                         else com.supershade.plus.PlusSettings.shadePanelAction(this)
                     android.util.Log.d("SuperShadeA11y", "System panel opened (controlCenter=$controlCenter) -> $action")
-                    if (action == com.supershade.plus.PlusSettings.PANEL_SYSTEM) return
+                    if (action == com.supershade.plus.PlusSettings.PANEL_SYSTEM) {
+                        // The user wants this panel: stop the post-close watch from dismissing it.
+                        panelWatchJob?.cancel()
+                        userSystemPanel = true
+                        return
+                    }
                     lastShadeOpenTimeMs = now
                     redirectSystemShade(expandQs = action == com.supershade.plus.PlusSettings.PANEL_SUPERSHADE_QS)
                 } catch (t: Throwable) {
@@ -281,6 +298,17 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 val pkg = event.packageName?.toString().orEmpty()
                 val cls = event.className?.toString().orEmpty()
+
+                // Home (button or gesture) brings the launcher to the front: close the shade too.
+                // Gesture navigation sends no HOME key event, so onKeyEvent alone isn't enough.
+                if (shadeViewModel.state.value.isOpen && pkg.isNotEmpty() &&
+                    System.currentTimeMillis() - maxOf(lastShadeOpenTimeMs, lastOpenCallMs) > 700L &&
+                    pkg in homePackages()
+                ) {
+                    android.util.Log.d("SuperShadeA11y", "Launcher $pkg came to front while shade open -> closing SuperShade")
+                    shadeViewModel.close()
+                    return
+                }
 
                 if (pkg != "com.android.systemui") return
 
@@ -323,6 +351,45 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             }
         }
     }
+
+    private var homeKeyReceiver: android.content.BroadcastReceiver? = null
+
+    /**
+     * HyperOS doesn't pass the Home key to accessibility key filtering, but the system
+     * always sends CLOSE_SYSTEM_DIALOGS with reason "homekey" (or "recentapps") when Home
+     * or Recents is used, by button or gesture. Close the shade on it, like Back does.
+     * Our own Shizuku collapse sends the same broadcast without a reason, so that's ignored.
+     */
+    private fun registerHomeKeyReceiver() {
+        if (homeKeyReceiver != null) return
+        val receiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val reason = intent.getStringExtra("reason") ?: return
+                if (reason != "homekey" && reason != "recentapps") return
+                if (!isSuperShadeActive || !shadeViewModel.state.value.isOpen) return
+                if (System.currentTimeMillis() - maxOf(lastShadeOpenTimeMs, lastOpenCallMs) < 700L) return
+                android.util.Log.d("SuperShadeA11y", "System dialogs closed (reason=$reason) while shade open -> closing SuperShade")
+                shadeViewModel.close()
+            }
+        }
+        try {
+            androidx.core.content.ContextCompat.registerReceiver(
+                this,
+                receiver,
+                android.content.IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS),
+                androidx.core.content.ContextCompat.RECEIVER_EXPORTED,
+            )
+            homeKeyReceiver = receiver
+        } catch (t: Throwable) {
+            android.util.Log.w("SuperShadeA11y", "Home key receiver registration failed", t)
+        }
+    }
+
+    /** Packages of every installed home launcher (default one included). */
+    private fun homePackages(): Set<String> = try {
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+        packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+    } catch (_: Throwable) { emptySet() }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
         if (!isSuperShadeActive || event == null) return super.onKeyEvent(event)
@@ -492,6 +559,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         } catch (_: Exception) {
             try { startService(intent) } catch (_: Exception) {}
         }
+        lastOpenCallMs = System.currentTimeMillis()
+        userSystemPanel = false
         shadeViewModel.open(expandQs)
         shadeWindowManager.show(expandQs)
     }
@@ -551,6 +620,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         super.onDestroy()
+        homeKeyReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
+        homeKeyReceiver = null
         detachAccessibilityTouchCapture()
         shadeWindowManager.hide()
         governor.restoreSystemStatusBarBlocking()
