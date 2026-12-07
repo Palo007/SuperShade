@@ -160,7 +160,11 @@ public class ShadeCommanderService extends IShadeCommander.Stub {
         VolumeKeyWatch.stop();
     }
 
+    @Override
     public void destroy() {
+        // Stop the watches first: System.exit leaves child processes (the logcat reader) running.
+        try { HomeSwipeWatch.stop(); } catch (Throwable ignored) {}
+        try { VolumeKeyWatch.stop(); } catch (Throwable ignored) {}
         System.exit(0);
     }
 }
