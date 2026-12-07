@@ -79,7 +79,10 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             .map { it.isOpen }
             .distinctUntilChanged()
             .onEach { isOpen ->
-                if (isOpen) shadeWindowManager.show() else shadeWindowManager.hide()
+                if (isOpen) shadeWindowManager.show() else {
+                    shadeWindowManager.hide()
+                    ensureSystemPanelGone()
+                }
             }
             .launchIn(scope)
 
@@ -388,6 +391,34 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (_: Exception) {}
         }
         openSuperShade(expandQs = expandQs)
+        ensureSystemPanelGone()
+    }
+
+    private var panelWatchJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * A dismiss that lands while the finger is still dragging the system panel can leave
+     * SystemUI's window full-screen but invisible (only the island shows): it swallows swipes
+     * on the home screen and taps in Recents until it is tapped or relayouts. So for a few
+     * seconds after a redirect or a shade close, dismiss the panel again whenever it is still
+     * there and no finger is on it.
+     */
+    private fun ensureSystemPanelGone() {
+        panelWatchJob?.cancel()
+        panelWatchJob = scope.launch {
+            var tries = 0
+            while (tries < 12) {
+                kotlinx.coroutines.delay(if (tries == 0) 150L else 300L)
+                tries++
+                val stuck = try { findSystemPanel(windows ?: emptyList()) != null } catch (_: Throwable) { false }
+                if (!stuck) continue
+                android.util.Log.d("SuperShadeA11y", "System panel still up after redirect -> dismissing again (try $tries)")
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (_: Exception) {}
+                }
+                governor.collapse()
+            }
+        }
     }
 
     /**
