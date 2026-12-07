@@ -320,9 +320,18 @@ class HeadsUpOverlay(
                     }
 
                     val superHaptics = remember { SuperHaptics(context) }
+                    // Text size and preview length from Settings → Notifications.
+                    val popupFontScale by produceState(1f) { settings?.fontScale?.collect { value = it } }
+                    val popupBodyLines by produceState(3) { settings?.bodyLines?.collect { value = it } }
+                    val baseDensity = androidx.compose.ui.platform.LocalDensity.current
+                    val scaledDensity = remember(baseDensity, popupFontScale) {
+                        androidx.compose.ui.unit.Density(baseDensity.density, baseDensity.fontScale * popupFontScale)
+                    }
                     CompositionLocalProvider(
                         LocalShadeTheme provides activeTheme,
                         LocalSuperHaptics provides superHaptics,
+                        androidx.compose.ui.platform.LocalDensity provides scaledDensity,
+                        com.supershade.ui.shade.LocalNotificationBodyLines provides popupBodyLines.coerceAtMost(6),
                     ) {
                         themeWrapper {
                           PopupColorScope(style) {
@@ -990,7 +999,7 @@ class HeadsUpOverlay(
                                     fontFamily = if (theme is ShadeTheme.Cyberpunk) FontFamily.Monospace else FontFamily.Default,
                                 ),
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 3,
+                                maxLines = com.supershade.ui.shade.LocalNotificationBodyLines.current,
                                 overflow = TextOverflow.Ellipsis,
                                 softWrap = true,
                             )
