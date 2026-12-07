@@ -402,6 +402,8 @@ fun NotificationCard(
                                     color = if (shadeTheme is ShadeTheme.Cyberpunk) Color(0xFF00F0FF) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    // The source name shrinks (with an ellipsis) before the time does.
+                                    modifier = Modifier.weight(1f, fill = false),
                                 )
                                 if (shadeTheme is ShadeTheme.Nothing) {
                                     Box(
@@ -427,7 +429,9 @@ fun NotificationCard(
                                         fontFamily = if (shadeTheme is ShadeTheme.Cyberpunk) FontFamily.Monospace else FontFamily.Default,
                                         fontSize = if (compact) 10.sp else 11.sp,
                                     ),
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.9f),
+                                    maxLines = 1,
+                                    softWrap = false,
                                 )
                                 if (notification.isOngoing) {
                                     Icon(
