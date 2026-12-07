@@ -19,6 +19,7 @@ object PlusSettings {
     const val ISLAND_GAP = "gesture_island_gap"
     const val ZONE_EXTRA_DP = "gesture_zone_extra_dp"
     const val STRICT_BLOCK = "strict_block_system_shade"
+    const val HOME_SWIPE_DIRECT = "home_swipe_direct"
     const val SHADE_PANEL_ACTION = "system_shade_action"
     const val CONTROL_CENTER_ACTION = "control_center_action"
     const val PANEL_SUPERSHADE_NOTIFICATIONS = "supershade_notifications"
@@ -135,6 +136,21 @@ object PlusSettings {
 
     /** Shizuku keeps the system's own shade from opening at all, re-asserting it and closing it if it slips open. */
     fun strictBlock(context: Context) = prefs(context).getBoolean(STRICT_BLOCK, false)
+
+    /**
+     * HyperOS, with Shizuku: on the home screen the system's shade is blocked, and the launcher's
+     * swipe down opens SuperShade at once, following the finger.
+     */
+    fun homeSwipeDirect(context: Context) = prefs(context).getBoolean(HOME_SWIPE_DIRECT, isHyperOs)
+
+    /** HyperOS (the only system whose launcher handoff SuperShade can see). */
+    val isHyperOs: Boolean by lazy {
+        try {
+            val v = Class.forName("android.os.SystemProperties")
+                .getMethod("get", String::class.java).invoke(null, "ro.mi.os.version.name") as? String
+            v.isNullOrEmpty().not()
+        } catch (_: Throwable) { false }
+    }
 
     /**
      * What happens when the system's own notification shade opens anyway (a pull outside the zone,

@@ -68,6 +68,17 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.STRICT_BLOCK, it)
             }
             Divider()
+            var homeDirect by remember { mutableStateOf(PlusSettings.homeSwipeDirect(context)) }
+            SwitchRow(
+                "Home screen swipe skips the system shade",
+                (if (shizukuConnected) "" else "Needs Shizuku running. ") +
+                    "HyperOS only: on the home screen the system's shade is kept closed, and a swipe down opens SuperShade at once, following your finger. On the home screen, pulls from the status bar outside the swipe zone then open nothing.",
+                homeDirect,
+            ) {
+                homeDirect = it
+                PlusSettings.put(context, PlusSettings.HOME_SWIPE_DIRECT, it)
+            }
+            Divider()
             PanelActionRow(
                 "When the system's notification shade opens",
                 "A pull outside the swipe zone or a swipe down on the home screen. SuperShade replaces it a moment after it starts to open.",

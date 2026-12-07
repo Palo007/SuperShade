@@ -133,6 +133,23 @@ public class ShadeCommanderService extends IShadeCommander.Stub {
         }
     }
 
+    // --- Home screen swipe (see HomeSwipeWatch) ---
+
+    @Override
+    public boolean setStatusBarDisabled(int what1, int what2) {
+        return HomeSwipeWatch.setDisabled(what1, what2);
+    }
+
+    @Override
+    public String startHomeSwipe(IHomeSwipeListener listener) {
+        return HomeSwipeWatch.start(listener);
+    }
+
+    @Override
+    public void stopHomeSwipe() {
+        HomeSwipeWatch.stop();
+    }
+
     public void destroy() {
         System.exit(0);
     }

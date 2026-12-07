@@ -183,6 +183,24 @@ class StatusBarGovernor(
         try { commander?.selectAudioOutput(pkg, routeId) == true } catch (_: Exception) { false }
     }
 
+    /**
+     * Sets the Shizuku helper's own status bar disable flags. Unlike `cmd statusbar`, these are
+     * dropped by the system when the helper dies, so they can't outlive SuperShade.
+     */
+    fun setHelperDisableFlags(what1: Int, what2: Int): Boolean =
+        try { commander?.setStatusBarDisabled(what1, what2) == true } catch (e: Exception) { false }
+
+    /** Starts the helper's home screen swipe watch; "maxX maxY" of the touchscreen, "" without one, null without the helper. */
+    fun startHomeSwipe(listener: IHomeSwipeListener): String? =
+        try { commander?.startHomeSwipe(listener) } catch (e: Exception) {
+            android.util.Log.w("StatusBarGovernor", "startHomeSwipe failed", e)
+            null
+        }
+
+    fun stopHomeSwipe() {
+        try { commander?.stopHomeSwipe() } catch (_: Exception) {}
+    }
+
     fun runShellBlocking(vararg args: String): Boolean {
         return try {
             if (!connector.hasPermission()) return false

@@ -72,6 +72,19 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     /** A system panel the user chose to keep (PANEL_SYSTEM) is up; cleared once no panel is found. */
     @Volatile private var userSystemPanel = false
 
+    /** Plus: the home screen's swipe down opens SuperShade directly (HyperOS, Shizuku). */
+    private val homeSwipe by lazy {
+        com.supershade.plus.HomeSwipe(
+            context = this,
+            governor = governor,
+            shadeIsOpen = { shadeViewModel.state.value.isOpen },
+            homeNow = { appInFront()?.let { it in homePackages() } },
+            onOpen = { expandQs, following -> openSuperShade(expandQs, fromPull = following) },
+            onPull = { d -> shadeViewModel.pullDrag(d) },
+            onRelease = { d, v -> shadeViewModel.pullRelease(d, v) },
+        )
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
@@ -126,8 +139,25 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                     detachAccessibilityTouchCapture()
                     governor.restoreSystemStatusBar()
                 }
+                homeSwipe.refresh(active)
             }
             .launchIn(scope)
+
+        // Plus: the home screen swipe needs the Shizuku helper; (re)start it when the helper connects.
+        governor.isCommanderConnected
+            .onEach { homeSwipe.refresh(isSuperShadeActive) }
+            .launchIn(scope)
+        com.supershade.plus.PlusSettings.changes(this)
+            .filter {
+                it == com.supershade.plus.PlusSettings.HOME_SWIPE_DIRECT ||
+                    it == com.supershade.plus.PlusSettings.SHADE_PANEL_ACTION ||
+                    it == com.supershade.plus.PlusSettings.CONTROL_CENTER_ACTION
+            }
+            .onEach { homeSwipe.refresh(isSuperShadeActive) }
+            .launchIn(scope)
+        try {
+            homeSwipe.setHomeInFront(rootInActiveWindow?.packageName?.toString() in homePackages())
+        } catch (_: Throwable) {}
 
         settings.splitGestureMode
             .distinctUntilChanged()
@@ -259,6 +289,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             // Guard: require isActive + layer >= 3 to avoid false positives from transient UI.
             // Debounce: skip re-triggers within 2 s of a previous open.
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
+                // Plus: HyperOS's launcher sends no window-state event, so tell the home screen from the window list.
+                appInFront()?.let { homeSwipe.setHomeInFront(it in homePackages()) }
                 if (shadeViewModel.state.value.isOpen) return
                 // Debounce: don't re-trigger if we just opened within 2 s
                 val now = System.currentTimeMillis()
@@ -268,6 +300,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                     val panel = findSystemPanel(windowList)
                     if (panel == null) {
                         userSystemPanel = false
+                        homeSwipe.systemPanelGone()
                         return
                     }
                     // The user is in a system panel they chose (Control Center, or its swipe over
@@ -385,10 +418,25 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         }
     }
 
-    /** Packages of every installed home launcher (default one included). */
-    private fun homePackages(): Set<String> = try {
+    /**
+     * The package of the topmost app window, skipping SuperShade's own; null if there's none.
+     * The window list is ordered top first.
+     */
+    private fun appInFront(): String? = try {
+        val list = windows ?: emptyList()
+        list.asSequence()
+            .filter { it.type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION }
+            .mapNotNull { it.root?.packageName?.toString() }
+            .firstOrNull { it != packageName }
+    } catch (_: Throwable) { null }
+
+    private var homePackagesCache: Set<String>? = null
+
+    /** Packages of every installed home launcher (default one included), looked up once. */
+    private fun homePackages(): Set<String> = homePackagesCache ?: try {
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
         packageManager.queryIntentActivities(intent, 0).map { it.activityInfo.packageName }.toSet()
+            .also { if (it.isNotEmpty()) homePackagesCache = it }
     } catch (_: Throwable) { emptySet() }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
@@ -624,6 +672,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         homeKeyReceiver = null
         detachAccessibilityTouchCapture()
         shadeWindowManager.hide()
+        // Plus: lift the home screen block (queued after any earlier helper call, so it lands last).
+        homeSwipe.shutdown()
         governor.restoreSystemStatusBarBlocking()
         scope.cancel()
         instance = null
