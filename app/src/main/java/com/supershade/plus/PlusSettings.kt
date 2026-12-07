@@ -41,6 +41,10 @@ object PlusSettings {
     const val ONEUI_CATEGORY_TABS = "oneui_category_tabs"
     const val TILE_CASCADE = "tile_cascade"
     const val SHIZUKU_WARNING = "shizuku_warning"
+    const val VOLUME_SKIP = "volume_long_press_skip"
+    const val VOLUME_SKIP_MS = "volume_long_press_ms"
+    const val VOLUME_SKIP_TOAST = "volume_long_press_toast"
+    val VOLUME_SKIP_KEYS = setOf(VOLUME_SKIP, VOLUME_SKIP_MS, VOLUME_SKIP_TOAST)
 
     const val MEDIA_CARD = "media_card_mode"
     const val MEDIA_CARD_FULL = "full"
@@ -205,6 +209,15 @@ object PlusSettings {
 
     /** Warn with a notification when a setting needs Shizuku but it isn't running. */
     fun shizukuWarning(context: Context) = prefs(context).getBoolean(SHIZUKU_WARNING, true)
+
+    /** Long-press Volume Up/Down skips to the next/previous track while media plays. */
+    fun volumeSkip(context: Context) = prefs(context).getBoolean(VOLUME_SKIP, false)
+
+    /** How long a volume key must be held to skip, in ms. */
+    fun volumeSkipMs(context: Context) = prefs(context).getInt(VOLUME_SKIP_MS, 500).coerceIn(300, 1500)
+
+    /** Show a short "Next track" / "Previous track" message on a skip. */
+    fun volumeSkipToast(context: Context) = prefs(context).getBoolean(VOLUME_SKIP_TOAST, true)
 
     fun put(context: Context, key: String, value: Any) {
         prefs(context).edit().apply {

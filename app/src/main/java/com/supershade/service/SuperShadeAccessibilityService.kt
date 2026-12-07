@@ -57,6 +57,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     private val headsUpOverlay: HeadsUpOverlay by inject()
     private val notificationRepo: com.supershade.domain.notification.NotificationRepository by inject()
     private val brightnessRepo: com.supershade.domain.brightness.BrightnessRepository by inject()
+    private val volumeSkip: com.supershade.plus.VolumeSkip by inject()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private var windowManager: WindowManager? = null
@@ -88,6 +89,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        volumeSkip.accessibilityConnected = true
         android.util.Log.i("SuperShadeA11y", "onServiceConnected: initializing settings observer")
         registerHomeKeyReceiver()
 
@@ -440,6 +442,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     } catch (_: Throwable) { emptySet() }
 
     override fun onKeyEvent(event: KeyEvent?): Boolean {
+        // Plus: a long press on a volume key skips tracks while music plays.
+        if (event != null && volumeSkip.onAccessibilityKey(event)) return true
         if (!isSuperShadeActive || event == null) return super.onKeyEvent(event)
         val keyCode = event.keyCode
 
@@ -666,8 +670,14 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         }
     }
 
+    override fun onUnbind(intent: Intent?): Boolean {
+        volumeSkip.accessibilityConnected = false
+        return super.onUnbind(intent)
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        volumeSkip.accessibilityConnected = false
         homeKeyReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         homeKeyReceiver = null
         detachAccessibilityTouchCapture()

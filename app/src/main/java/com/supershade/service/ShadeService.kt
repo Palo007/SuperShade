@@ -48,6 +48,7 @@ class ShadeService : Service() {
     private val settings: ShadeSettings by inject()
     private val notificationRepo: com.supershade.domain.notification.NotificationRepository by inject()
     private val brightnessRepo: com.supershade.domain.brightness.BrightnessRepository by inject()
+    private val volumeSkip: com.supershade.plus.VolumeSkip by inject()
 
     // ShadeViewModel is a Koin singleton — resolved here so the service and the
     // ComposeView overlay share the exact same instance.
@@ -236,6 +237,8 @@ class ShadeService : Service() {
         shizukuWatch = com.supershade.plus.ShizukuWatch(this, connector, governor, settings).also { it.start(scope) }
         // Plus: keep the notification listener bound (HyperOS drops it when Autostart is off).
         listenerGuard = com.supershade.plus.ListenerGuard(this, governor).also { it.start(scope) }
+        // Plus: long-press volume keys skip tracks; the helper covers the screen-off case.
+        volumeSkip.start(scope)
 
         // Stop foreground service whenever SuperShade is disabled.
         settings.isActive
@@ -286,6 +289,7 @@ class ShadeService : Service() {
         shizukuWatch = null
         listenerGuard?.stop()
         listenerGuard = null
+        volumeSkip.stop()
         gestureOverlay?.detach()
         gestureOverlay = null
         headsUpOverlay.destroy()

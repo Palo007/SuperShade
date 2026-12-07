@@ -150,6 +150,16 @@ public class ShadeCommanderService extends IShadeCommander.Stub {
         HomeSwipeWatch.stop();
     }
 
+    @Override
+    public boolean startKeyWatch(IKeyWatchListener listener) {
+        return VolumeKeyWatch.start(listener);
+    }
+
+    @Override
+    public void stopKeyWatch() {
+        VolumeKeyWatch.stop();
+    }
+
     public void destroy() {
         System.exit(0);
     }

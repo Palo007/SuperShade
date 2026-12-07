@@ -201,6 +201,17 @@ class StatusBarGovernor(
         try { commander?.stopHomeSwipe() } catch (_: Exception) {}
     }
 
+    /** Starts the helper's raw volume key reader; false if it isn't connected or found no keys. */
+    fun startKeyWatch(listener: IKeyWatchListener): Boolean =
+        try { commander?.startKeyWatch(listener) ?: false } catch (e: Exception) {
+            android.util.Log.w("StatusBarGovernor", "startKeyWatch failed", e)
+            false
+        }
+
+    fun stopKeyWatch() {
+        try { commander?.stopKeyWatch() } catch (_: Exception) {}
+    }
+
     fun runShellBlocking(vararg args: String): Boolean {
         return try {
             if (!connector.hasPermission()) return false

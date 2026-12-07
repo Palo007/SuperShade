@@ -1,6 +1,7 @@
 package com.supershade.shizuku;
 
 import com.supershade.shizuku.IHomeSwipeListener;
+import com.supershade.shizuku.IKeyWatchListener;
 
 interface IShadeCommander {
     boolean exec(in String[] cmd);
@@ -21,4 +22,11 @@ interface IShadeCommander {
      */
     String startHomeSwipe(IHomeSwipeListener listener);
     void stopHomeSwipe();
+
+    /**
+     * Starts reading the volume keys raw (without taking them from the system), reporting each
+     * press and release to listener. Returns false if no volume key device could be read.
+     */
+    boolean startKeyWatch(IKeyWatchListener listener);
+    void stopKeyWatch();
 }

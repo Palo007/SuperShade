@@ -148,6 +148,33 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.POPUP_ANIMATION, it)
             }
         }
+        PlusCard("Volume keys") {
+            var volumeSkip by remember { mutableStateOf(PlusSettings.volumeSkip(context)) }
+            SwitchRow(
+                "Long press skips tracks",
+                "While music plays, hold Volume Up for the next track and Volume Down for the previous one. " +
+                    "A short press still changes the volume. " +
+                    (if (shizukuConnected) "Works with the screen off too, through Shizuku."
+                    else "With the screen off it needs Shizuku running."),
+                volumeSkip,
+            ) {
+                volumeSkip = it
+                PlusSettings.put(context, PlusSettings.VOLUME_SKIP, it)
+            }
+            if (volumeSkip) {
+                Divider()
+                var holdMs by remember { mutableIntStateOf(PlusSettings.volumeSkipMs(context)) }
+                SliderRow("Hold for", "$holdMs ms", holdMs, 300..1500, { PlusSettings.put(context, PlusSettings.VOLUME_SKIP_MS, holdMs) }) {
+                    holdMs = (it / 50) * 50
+                }
+                Divider()
+                var toast by remember { mutableStateOf(PlusSettings.volumeSkipToast(context)) }
+                SwitchRow("Show a message", "A short \"Next track\" or \"Previous track\" on screen.", toast) {
+                    toast = it
+                    PlusSettings.put(context, PlusSettings.VOLUME_SKIP_TOAST, it)
+                }
+            }
+        }
         PlusCard("Look") {
             var mediaMode by remember { mutableStateOf(PlusSettings.mediaCardMode(context)) }
             Text("Media card in the shade", style = MaterialTheme.typography.titleSmall)
