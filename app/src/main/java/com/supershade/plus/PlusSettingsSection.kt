@@ -93,6 +93,7 @@ fun PlusSettingsPage(@Suppress("UNUSED_PARAMETER") shizukuConnected: Boolean) {
 
 /** Plus settings on the Gestures page. */
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 fun PlusGesturesSection(shizukuConnected: Boolean) {
     val context = LocalContext.current
     PlusSubsection {
@@ -180,6 +181,33 @@ fun PlusGesturesSection(shizukuConnected: Boolean) {
                 ) {
                     atEndOnly = it
                     PlusSettings.put(context, PlusSettings.SHADE_SCROLL_CLOSE_AT_END_ONLY, it)
+                }
+            }
+            Divider()
+            var closeStyle by remember { mutableStateOf(PlusSettings.shadeCloseStyle(context)) }
+            Text("Close animation", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "Where the shade goes when it closes. It fades out on the way either way.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                listOf(
+                    PlusSettings.CLOSE_STYLE_UP to "Straight up",
+                    PlusSettings.CLOSE_STYLE_LEFT to "Top-left corner",
+                    PlusSettings.CLOSE_STYLE_RIGHT to "Top-right corner",
+                ).forEach { (value, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = closeStyle == value,
+                        onClick = {
+                            closeStyle = value
+                            PlusSettings.put(context, PlusSettings.SHADE_CLOSE_STYLE, value)
+                        },
+                        label = { Text(label) },
+                    )
                 }
             }
         }

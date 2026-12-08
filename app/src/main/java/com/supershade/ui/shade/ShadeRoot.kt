@@ -45,6 +45,7 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.geometry.Offset
@@ -410,6 +411,11 @@ fun ShadeRoot(
     val scrollCloseAtEndOnly = remember(context) { com.supershade.plus.PlusSettings.shadeScrollCloseAtEndOnly(context) }
     // 50 -> 1.0 (today's feel), 1 -> ~2.8 (harder), 100 -> ~0.35 (easier).
     val scrollCloseFactor = Math.pow(2.0, ((0.5f - scrollCloseLevel / 100f) * 3f).toDouble()).toFloat()
+    // Plus: closing straight up, or shrinking into the top-left / top-right corner.
+    val closeStyle = remember(context) { com.supershade.plus.PlusSettings.shadeCloseStyle(context) }
+    // Where the scrollable parts of the shade are, so a swipe up anywhere else drags the whole
+    // shade (like the system shade) instead of going nowhere. "shade" is the gesture layer itself.
+    val touchRegions = remember { mutableMapOf<String, androidx.compose.ui.layout.LayoutCoordinates>() }
     // Set once the list itself scrolled during this touch; cleared when the finger lifts.
     var listScrolledThisGesture by remember { mutableStateOf(false) }
 
@@ -592,7 +598,20 @@ fun ShadeRoot(
                     visible = state.isOpen,
                     // Entry motion is driven by dragOffset (finger or spring), not by this transition.
                     enter = EnterTransition.None,
-                    exit  = slideOutVertically(spring(dampingRatio = 0.85f, stiffness = 460f)) { -it } + fadeOut(tween(160)),
+                    exit  = if (closeStyle == com.supershade.plus.PlusSettings.CLOSE_STYLE_UP) {
+                        slideOutVertically(spring(dampingRatio = 0.85f, stiffness = 460f)) { -it } + fadeOut(tween(160))
+                    } else {
+                        // Paths that close without moving dragOffset (scrim tap, opening a notification)
+                        // still go into the chosen corner.
+                        androidx.compose.animation.scaleOut(
+                            tween(220),
+                            targetScale = 0.3f,
+                            transformOrigin = TransformOrigin(
+                                if (closeStyle == com.supershade.plus.PlusSettings.CLOSE_STYLE_LEFT) 0f else 1f,
+                                0f,
+                            ),
+                        ) + fadeOut(tween(200))
+                    },
                 ) {
                     val glassBackdrop = when {
                         opacity >= 0.99f -> {
@@ -624,6 +643,7 @@ fun ShadeRoot(
                             // Measured on the stationary layer, before offset and scale: if the
                             // panel's own movement were in the touch coordinates, every move would
                             // feed back into the next delta, making the panel lag, jitter and snap.
+                            .onGloballyPositioned { touchRegions["shade"] = it }
                             .pointerInput(isEditingTiles) {
                                 if (isEditingTiles) return@pointerInput
                                 val px = this.density
@@ -652,11 +672,32 @@ fun ShadeRoot(
 
                                     val isTouchInHomeBarZone = down.position.y >= (size.height - bottomHomeZonePx)
                                     val hasNotifications = gestureHasNotifications.value
-                                    // Touch is over scrollable feed only if outside top header and bottom home bar zone
+                                    fun inRegion(key: String): Boolean {
+                                        val shade = touchRegions["shade"] ?: return false
+                                        val region = touchRegions[key] ?: return false
+                                        if (!shade.isAttached || !region.isAttached) return false
+                                        return shade.localBoundingBoxOf(region, clipBounds = true).contains(down.position)
+                                    }
+                                    // Collapsed quick settings tiles (Together mode): their own drag only
+                                    // expands them, so a swipe UP there drags the shade closed.
+                                    val upOnly = gestureTogether.value && !gestureQsExpanded.value && inRegion("qs_drag")
+                                    // Only the parts that really scroll keep the touch (they close the
+                                    // shade themselves by scrolling past their end). Everything else
+                                    // (media card, category bar, empty space, header) drags the shade.
+                                    val isOverScrollableRegion = inRegion("together") || inRegion("qs_page") ||
+                                        (hasNotifications && inRegion("feed"))
                                     val isTouchOverScrollableFeed = !isTouchInHomeBarZone &&
                                                                     down.position.y >= headerZonePx &&
                                                                     down.position.y <= (size.height - bottomHomeZonePx) &&
-                                                                    (hasNotifications || (gestureTogether.value && !gestureQsExpanded.value))
+                                                                    !upOnly && isOverScrollableRegion
+                                    // Header, home bar and the no-scroll layouts follow the finger at once, as
+                                    // before. The newly covered areas (media card, category bar, collapsed
+                                    // tiles) wait for a real, mostly vertical slop, so a seek, a chip scroll or
+                                    // a page swipe never nudges the shade. upOnly also needs it to go up.
+                                    val immediateZone = isTouchInHomeBarZone || down.position.y < headerZonePx ||
+                                        !(hasNotifications || (gestureTogether.value && !gestureQsExpanded.value))
+                                    var engaged = immediateZone && !upOnly
+                                    val engageSlop = viewConfiguration.touchSlop
 
                                     while (true) {
                                         val event = awaitPointerEvent()
@@ -694,7 +735,10 @@ fun ShadeRoot(
                                         // Active when touch started in bottom home zone, header zone, or empty state
                                         if (!isTouchOverScrollableFeed) {
                                             val isDominantVertical = isTouchInHomeBarZone || kotlin.math.abs(dy) > kotlin.math.abs(dx) * slopeMin
-                                            if (isDominantVertical && (dy < -4f || dy > 4f || dragOffset.value != 0f)) {
+                                            if (!engaged && kotlin.math.abs(dy) > engageSlop && kotlin.math.abs(dy) > kotlin.math.abs(dx) &&
+                                                (!upOnly || dy < 0f)
+                                            ) engaged = true
+                                            if (engaged && isDominantVertical && (dy < -4f || dy > 4f || dragOffset.value != 0f)) {
                                                 totalDy = dy
                                                 val currentVal = target
                                                 val nextVal = if (deltaY > 0f && currentVal >= 0f) {
@@ -776,13 +820,32 @@ fun ShadeRoot(
                             }
                             // Moved and scaled on the GPU layer only: no relayout per frame.
                             .graphicsLayer {
-                                translationY = dragOffset.value
-                                val panelScale = if (scaleOnDrag) {
-                                    (1f - 0.075f * Math.pow(dragFraction().toDouble(), 1.25).toFloat()).coerceIn(0.92f, 1f)
-                                } else 1f
-                                scaleX = panelScale
-                                scaleY = panelScale
-                                transformOrigin = TransformOrigin(0.5f, 0f)
+                                // Upward travel only: the rubber band past rest (positive offset) neither fades nor shrinks.
+                                val f = (-dragOffset.value / screenHeightPx).coerceIn(0f, 1f)
+                                val toCorner = scaleOnDrag && closeStyle != com.supershade.plus.PlusSettings.CLOSE_STYLE_UP
+                                if (toCorner) {
+                                    // Shrinks into the chosen top corner while rising and fading.
+                                    val s = (1f - 0.7f * f).coerceIn(0.3f, 1f)
+                                    translationY = dragOffset.value * 0.35f
+                                    scaleX = s
+                                    scaleY = s
+                                    transformOrigin = TransformOrigin(
+                                        if (closeStyle == com.supershade.plus.PlusSettings.CLOSE_STYLE_LEFT) 0f else 1f,
+                                        0f,
+                                    )
+                                    alpha = (1f - f).coerceIn(0f, 1f)
+                                } else {
+                                    translationY = dragOffset.value
+                                    val panelScale = if (scaleOnDrag) {
+                                        (1f - 0.075f * Math.pow(f.toDouble(), 1.25).toFloat()).coerceIn(0.92f, 1f)
+                                    } else 1f
+                                    scaleX = panelScale
+                                    scaleY = panelScale
+                                    transformOrigin = TransformOrigin(0.5f, 0f)
+                                    // Like the system shade: more see-through the higher it goes while closing.
+                                    // Not while it is being pulled down open, so its edge stays under the finger.
+                                    alpha = if (scaleOnDrag) (1f - 1.25f * f).coerceIn(0f, 1f) else 1f
+                                }
                             }
                             .background(panelBrush),
                     )
@@ -904,6 +967,7 @@ fun ShadeRoot(
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxWidth()
+                                    .onGloballyPositioned { touchRegions["together"] = it }
                                     .nestedScroll(nestedScrollConnection)
                                     .verticalScroll(rememberScrollState(), enabled = !isEditingTiles),
                                 verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(2.dp)),
@@ -913,10 +977,13 @@ fun ShadeRoot(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .onGloballyPositioned { touchRegions["qs_drag"] = it }
                                             .draggable(
                                                 orientation = Orientation.Vertical,
                                                 enabled = !isEditingTiles,
                                                 state = rememberDraggableState { delta ->
+                                                    // The shade itself is being dragged closed: don't expand the tiles under the finger.
+                                                    if (dragOffset.value < 0f) return@rememberDraggableState
                                                     if (delta > 10f && !isQsExpanded) {
                                                         haptics.sheetDetent()
                                                         viewModel.setQsExpanded(true)
@@ -973,10 +1040,13 @@ fun ShadeRoot(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .onGloballyPositioned { touchRegions["qs_drag"] = it }
                                             .draggable(
                                                 orientation = Orientation.Vertical,
                                                 enabled = !isEditingTiles,
                                                 state = rememberDraggableState { delta ->
+                                                    // The shade itself is being dragged closed: don't expand the tiles under the finger.
+                                                    if (dragOffset.value < 0f) return@rememberDraggableState
                                                     if (delta > 10f && !isQsExpanded) {
                                                         haptics.sheetDetent()
                                                         viewModel.setQsExpanded(true)
@@ -1239,6 +1309,7 @@ fun ShadeRoot(
                                         label = "separateCategoryTransition",
                                         modifier = Modifier
                                             .weight(1f)
+                                            .onGloballyPositioned { touchRegions["feed"] = it }
                                             .nestedScroll(nestedScrollConnection),
                                     ) { _ ->
                                         NotificationFeed(
@@ -1265,6 +1336,7 @@ fun ShadeRoot(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .onGloballyPositioned { touchRegions["qs_page"] = it }
                                         .nestedScroll(nestedScrollConnection)
                                         .verticalScroll(rememberScrollState()),
                                     verticalArrangement = Arrangement.spacedBy(com.supershade.plus.gap(4.dp)),

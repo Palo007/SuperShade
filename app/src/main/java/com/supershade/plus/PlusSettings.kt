@@ -51,6 +51,10 @@ object PlusSettings {
     const val BACK_DOUBLE_TAP_MS = "back_double_tap_ms"
     const val SHADE_SCROLL_CLOSE = "shade_scroll_close_sensitivity"
     const val SHADE_SCROLL_CLOSE_AT_END_ONLY = "shade_scroll_close_at_end_only"
+    const val SHADE_CLOSE_STYLE = "shade_close_style"
+    const val CLOSE_STYLE_UP = "up"
+    const val CLOSE_STYLE_LEFT = "left"
+    const val CLOSE_STYLE_RIGHT = "right"
 
     const val MEDIA_CARD = "media_card_mode"
     const val MEDIA_CARD_FULL = "full"
@@ -238,7 +242,12 @@ object PlusSettings {
     fun shadeScrollClose(context: Context) = prefs(context).getInt(SHADE_SCROLL_CLOSE, 50).coerceIn(0, 100)
 
     /** Scrolling past the end closes the shade only if the list was already at its end when the swipe began. */
-    fun shadeScrollCloseAtEndOnly(context: Context) = prefs(context).getBoolean(SHADE_SCROLL_CLOSE_AT_END_ONLY, true)
+    fun shadeScrollCloseAtEndOnly(context: Context) = prefs(context).getBoolean(SHADE_SCROLL_CLOSE_AT_END_ONLY, false)
+
+    /** How the shade leaves when it closes: straight up, or shrinking into the top-left / top-right corner. */
+    fun shadeCloseStyle(context: Context): String =
+        prefs(context).getString(SHADE_CLOSE_STYLE, CLOSE_STYLE_UP)
+            ?.takeIf { it == CLOSE_STYLE_LEFT || it == CLOSE_STYLE_RIGHT } ?: CLOSE_STYLE_UP
 
     fun put(context: Context, key: String, value: Any) {
         prefs(context).edit().apply {

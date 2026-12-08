@@ -140,6 +140,7 @@ private val searchIndex: List<Pair<String, SettingsPage>> = listOf(
     "Home screen swipe skips the system shade (HyperOS)" to SettingsPage.GESTURES,
     "When the system's shade or Control Center opens" to SettingsPage.GESTURES,
     "Close the shade by scrolling past the end" to SettingsPage.GESTURES,
+    "Close animation (shade into the top-left / top-right corner)" to SettingsPage.GESTURES,
     "Double-tap Back opens the shade" to SettingsPage.GESTURES,
     "Volume long press skips tracks" to SettingsPage.GESTURES,
     "Hide the system's pop-ups" to SettingsPage.FEEDBACK,
