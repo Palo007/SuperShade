@@ -3,6 +3,7 @@ package com.supershade.plus
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -30,14 +31,71 @@ import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
 /**
- * SuperShade 2's "Plus" settings page: where along the top a swipe opens the shade (with a gap for
- * a dynamic island), how deep that reaches, the strict block of the system's own shade, swipe and
- * pop-up behaviour, the backdrop blur and the glow, privacy chips and the Active apps button.
+ * SuperShade 2's "Plus" settings. Most of them sit on the settings page they belong to, in a
+ * "Plus" subsection at its end (Gestures, Notifications, Haptics & popups, Appearance, Quick
+ * settings). The Plus page itself keeps only what has no better home: the shade header's extras
+ * and the Shizuku warning.
  */
 @Composable
-fun PlusSettingsPage(shizukuConnected: Boolean) {
+fun PlusSettingsPage(@Suppress("UNUSED_PARAMETER") shizukuConnected: Boolean) {
     val context = LocalContext.current
     Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        PlusCard("Shade header") {
+            var privacy by remember { mutableStateOf(PlusSettings.privacyChips(context)) }
+            SwitchRow(
+                "Camera and microphone in use",
+                "Shows a green chip under the header while any app is using the camera or the microphone.",
+                privacy,
+            ) {
+                privacy = it
+                PlusSettings.put(context, PlusSettings.PRIVACY_CHIPS, it)
+            }
+            Divider()
+            var activeApps by remember { mutableStateOf(PlusSettings.activeApps(context)) }
+            SwitchRow(
+                "Active apps",
+                "A button listing the apps running in the background, each with Stop. With Shizuku, Stop ends the app in one tap.",
+                activeApps,
+            ) {
+                activeApps = it
+                PlusSettings.put(context, PlusSettings.ACTIVE_APPS, it)
+            }
+            Divider()
+            var netSpeed by remember { mutableStateOf(PlusSettings.networkSpeed(context)) }
+            SwitchRow(
+                "Network speed",
+                "The download and upload speed under the clock in the shade's header.",
+                netSpeed,
+            ) {
+                netSpeed = it
+                PlusSettings.put(context, PlusSettings.NETWORK_SPEED, it)
+            }
+        }
+        PlusCard("Shizuku") {
+            var shizukuWarning by remember { mutableStateOf(PlusSettings.shizukuWarning(context)) }
+            SwitchRow(
+                "Warn when Shizuku isn't running",
+                "A notification when a setting that needs Shizuku (blocking the system shade, the home screen swipe, hiding the system's pop-ups) is on but Shizuku, ShizukuPlus or Shevery isn't running or hasn't allowed SuperShade.",
+                shizukuWarning,
+            ) {
+                shizukuWarning = it
+                PlusSettings.put(context, PlusSettings.SHIZUKU_WARNING, it)
+            }
+        }
+        Text(
+            "The other Plus settings are on the pages they belong to, in a Plus section at the end: swipe zone, system shade, closing the shade and buttons under Gestures; swipe actions under Notifications; pop-ups under Haptics & popups; blur, spacing, glow and the media card under Appearance; tile animation and sliders under Quick settings.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/** Plus settings on the Gestures page. */
+@Composable
+fun PlusGesturesSection(shizukuConnected: Boolean) {
+    val context = LocalContext.current
+    PlusSubsection {
         PlusCard("Swipe zone") {
             var start by remember { mutableIntStateOf(PlusSettings.zoneStart(context)) }
             var end by remember { mutableIntStateOf(PlusSettings.zoneEnd(context)) }
@@ -59,7 +117,8 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
             SliderRow("Swipe zone depth", "Status bar plus $depth dp", depth, 0..80, { PlusSettings.put(context, PlusSettings.ZONE_EXTRA_DP, depth) }) {
                 depth = it
             }
-            Divider()
+        }
+        PlusCard("System shade") {
             var strict by remember { mutableStateOf(PlusSettings.strictBlock(context)) }
             SwitchRow(
                 "Never let the system shade open",
@@ -96,46 +155,7 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.controlCenterAction(context),
             )
         }
-        PlusCard("Notifications") {
-            var hideSystemPopups by remember { mutableStateOf(PlusSettings.hideSystemPopups(context)) }
-            SwitchRow(
-                "Hide the system's pop-ups",
-                "Turns the phone's own pop-up notifications off while SuperShade runs (needs Shizuku), so an app's pop-up shows once, from SuperShade. They come back when SuperShade is turned off.",
-                hideSystemPopups,
-            ) {
-                hideSystemPopups = it
-                PlusSettings.put(context, PlusSettings.HIDE_SYSTEM_POPUPS, it)
-            }
-            Divider()
-            var shizukuWarning by remember { mutableStateOf(PlusSettings.shizukuWarning(context)) }
-            SwitchRow(
-                "Warn when Shizuku isn't running",
-                "A notification when a setting that needs Shizuku (blocking the system shade, the home screen swipe, hiding the system's pop-ups) is on but Shizuku, ShizukuPlus or Shevery isn't running or hasn't allowed SuperShade.",
-                shizukuWarning,
-            ) {
-                shizukuWarning = it
-                PlusSettings.put(context, PlusSettings.SHIZUKU_WARNING, it)
-            }
-            Divider()
-            SwipeActionsHeader()
-            SwipeActionRow("Swipe right", PlusSettings.SWIPE_RIGHT_ACTION, SwipeActions.right(context))
-            Spacer(Modifier.height(12.dp))
-            SwipeActionRow("Swipe left", PlusSettings.SWIPE_LEFT_ACTION, SwipeActions.left(context))
-            Divider()
-            var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
-            SliderRow(
-                "Swipe-to-dismiss sensitivity",
-                when {
-                    swipe < 15 -> "Low: about half the card's width"
-                    swipe < 60 -> "Medium: about a quarter to a third of the card's width"
-                    else -> "High: as little as a seventh of the card's width"
-                },
-                swipe, 0..100,
-            ) {
-                swipe = it
-                PlusSettings.put(context, PlusSettings.SWIPE_SENSITIVITY, it)
-            }
-            Divider()
+        PlusCard("Closing the shade") {
             var scrollClose by remember { mutableIntStateOf(PlusSettings.shadeScrollClose(context)) }
             SliderRow(
                 "Close the shade by scrolling past the end",
@@ -162,25 +182,28 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                     PlusSettings.put(context, PlusSettings.SHADE_SCROLL_CLOSE_AT_END_ONLY, it)
                 }
             }
-            Divider()
-            var buzz by remember { mutableStateOf(PlusSettings.notificationVibrate(context)) }
+        }
+        PlusCard("Back button") {
+            var backTap by remember { mutableStateOf(PlusSettings.backDoubleTap(context)) }
             SwitchRow(
-                "Vibrate for notifications",
-                "A short buzz when a notification arrives, only if its channel vibrates. Off by default, as the system already vibrates. Never in silent mode or Do Not Disturb.",
-                buzz,
+                "Double-tap Back opens the shade",
+                "With 3-button navigation, tap Back twice quickly to open SuperShade. " +
+                    "A single Back then waits a moment to see if a second tap follows. Not for gesture navigation.",
+                backTap,
             ) {
-                buzz = it
-                PlusSettings.put(context, PlusSettings.NOTIFICATION_VIBRATE, it)
+                backTap = it
+                PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP, it)
             }
-            Divider()
-            var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
-            SwitchRow(
-                "Pop-ups come out of the camera",
-                "Experimental: pop-ups pour out from behind the camera. On some phones the animation stalls, leaving the pop-up see-through and cut off. Off (default): they slide down.",
-                genie,
-            ) {
-                genie = it
-                PlusSettings.put(context, PlusSettings.POPUP_ANIMATION, it)
+            if (backTap) {
+                Divider()
+                var tapMs by remember { mutableIntStateOf(PlusSettings.backDoubleTapMs(context)) }
+                SliderRow(
+                    "Wait for a second tap",
+                    "$tapMs ms: a single Back is this much slower. Shorter needs a quicker double tap.",
+                    tapMs, 100..600, { PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP_MS, tapMs) },
+                ) {
+                    tapMs = (it / 10) * 10
+                }
             }
         }
         PlusCard("Volume keys") {
@@ -210,63 +233,83 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 }
             }
         }
-        PlusCard("Back button") {
-            var backTap by remember { mutableStateOf(PlusSettings.backDoubleTap(context)) }
-            SwitchRow(
-                "Double-tap Back opens the shade",
-                "With 3-button navigation, tap Back twice quickly to open SuperShade. " +
-                    "A single Back then waits a moment to see if a second tap follows. Not for gesture navigation.",
-                backTap,
+    }
+}
+
+/** Plus settings on the Notifications page. */
+@Composable
+fun PlusNotificationsSection() {
+    val context = LocalContext.current
+    PlusSubsection {
+        PlusCard("Swiping notifications") {
+            SwipeActionsHeader()
+            SwipeActionRow("Swipe right", PlusSettings.SWIPE_RIGHT_ACTION, SwipeActions.right(context))
+            Spacer(Modifier.height(12.dp))
+            SwipeActionRow("Swipe left", PlusSettings.SWIPE_LEFT_ACTION, SwipeActions.left(context))
+            Divider()
+            var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
+            SliderRow(
+                "Swipe-to-dismiss sensitivity",
+                when {
+                    swipe < 15 -> "Low: about half the card's width"
+                    swipe < 60 -> "Medium: about a quarter to a third of the card's width"
+                    else -> "High: as little as a seventh of the card's width"
+                },
+                swipe, 0..100,
             ) {
-                backTap = it
-                PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP, it)
-            }
-            if (backTap) {
-                Divider()
-                var tapMs by remember { mutableIntStateOf(PlusSettings.backDoubleTapMs(context)) }
-                SliderRow(
-                    "Wait for a second tap",
-                    "$tapMs ms: a single Back is this much slower. Shorter needs a quicker double tap.",
-                    tapMs, 100..600, { PlusSettings.put(context, PlusSettings.BACK_DOUBLE_TAP_MS, tapMs) },
-                ) {
-                    tapMs = (it / 10) * 10
-                }
+                swipe = it
+                PlusSettings.put(context, PlusSettings.SWIPE_SENSITIVITY, it)
             }
         }
-        PlusCard("Look") {
-            var mediaMode by remember { mutableStateOf(PlusSettings.mediaCardMode(context)) }
-            Text("Media card in the shade", style = MaterialTheme.typography.titleSmall)
-            Text(
-                when (mediaMode) {
-                    PlusSettings.MEDIA_CARD_COMPACT -> "Compact: a slim row (the arrow on the card makes it full)"
-                    PlusSettings.MEDIA_CARD_HIDDEN -> "Hidden: no media card in the shade (the pop-up and lock screen widget stay)"
-                    else -> "Full: cover, progress and controls (the arrow on the card makes it compact)"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 8.dp),
+    }
+}
+
+/** Plus settings on the Haptics & popups page. */
+@Composable
+fun PlusPopupsSection() {
+    val context = LocalContext.current
+    PlusSubsection {
+        PlusCard("Pop-ups") {
+            var hideSystemPopups by remember { mutableStateOf(PlusSettings.hideSystemPopups(context)) }
+            SwitchRow(
+                "Hide the system's pop-ups",
+                "Turns the phone's own pop-up notifications off while SuperShade runs (needs Shizuku), so an app's pop-up shows once, from SuperShade. They come back when SuperShade is turned off.",
+                hideSystemPopups,
             ) {
-                listOf(
-                    PlusSettings.MEDIA_CARD_FULL to "Full",
-                    PlusSettings.MEDIA_CARD_COMPACT to "Compact",
-                    PlusSettings.MEDIA_CARD_HIDDEN to "Hidden",
-                ).forEach { (mode, label) ->
-                    androidx.compose.material3.FilterChip(
-                        selected = mediaMode == mode,
-                        onClick = {
-                            mediaMode = mode
-                            PlusSettings.put(context, PlusSettings.MEDIA_CARD, mode)
-                        },
-                        label = { Text(label) },
-                    )
-                }
+                hideSystemPopups = it
+                PlusSettings.put(context, PlusSettings.HIDE_SYSTEM_POPUPS, it)
             }
             Divider()
-            MediaHidingSettings()
-            Divider()
+            var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
+            SwitchRow(
+                "Pop-ups come out of the camera",
+                "Experimental: pop-ups pour out from behind the camera. On some phones the animation stalls, leaving the pop-up see-through and cut off. Off (default): they slide down.",
+                genie,
+            ) {
+                genie = it
+                PlusSettings.put(context, PlusSettings.POPUP_ANIMATION, it)
+            }
+        }
+        PlusCard("Vibration") {
+            var buzz by remember { mutableStateOf(PlusSettings.notificationVibrate(context)) }
+            SwitchRow(
+                "Vibrate for notifications",
+                "A short buzz when a notification arrives, only if its channel vibrates. Off by default, as the system already vibrates. Never in silent mode or Do Not Disturb.",
+                buzz,
+            ) {
+                buzz = it
+                PlusSettings.put(context, PlusSettings.NOTIFICATION_VIBRATE, it)
+            }
+        }
+    }
+}
+
+/** Plus settings on the Appearance page. */
+@Composable
+fun PlusAppearanceSection() {
+    val context = LocalContext.current
+    PlusSubsection {
+        PlusCard("Shade") {
             var shadeBlur by remember { mutableIntStateOf(PlusSettings.backdropBlur(context)) }
             SliderRow(
                 "Background blur",
@@ -306,7 +349,50 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 glow = it
                 PlusSettings.put(context, PlusSettings.AMBIENT_GLOW, it)
             }
+        }
+        PlusCard("Media card") {
+            var mediaMode by remember { mutableStateOf(PlusSettings.mediaCardMode(context)) }
+            Text("Media card in the shade", style = MaterialTheme.typography.titleSmall)
+            Text(
+                when (mediaMode) {
+                    PlusSettings.MEDIA_CARD_COMPACT -> "Compact: a slim row (the arrow on the card makes it full)"
+                    PlusSettings.MEDIA_CARD_HIDDEN -> "Hidden: no media card in the shade (the pop-up and lock screen widget stay)"
+                    else -> "Full: cover, progress and controls (the arrow on the card makes it compact)"
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 8.dp),
+            ) {
+                listOf(
+                    PlusSettings.MEDIA_CARD_FULL to "Full",
+                    PlusSettings.MEDIA_CARD_COMPACT to "Compact",
+                    PlusSettings.MEDIA_CARD_HIDDEN to "Hidden",
+                ).forEach { (mode, label) ->
+                    androidx.compose.material3.FilterChip(
+                        selected = mediaMode == mode,
+                        onClick = {
+                            mediaMode = mode
+                            PlusSettings.put(context, PlusSettings.MEDIA_CARD, mode)
+                        },
+                        label = { Text(label) },
+                    )
+                }
+            }
             Divider()
+            MediaHidingSettings()
+        }
+    }
+}
+
+/** Plus settings on the Quick settings page. */
+@Composable
+fun PlusTilesSection() {
+    val context = LocalContext.current
+    PlusSubsection {
+        PlusCard("Tiles and sliders") {
             var cascade by remember { mutableStateOf(PlusSettings.tileCascade(context)) }
             SwitchRow(
                 "Tiles arrive one by one",
@@ -337,37 +423,31 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.ONEUI_VERTICAL_SLIDERS, it)
             }
         }
-        PlusCard("Status") {
-            var privacy by remember { mutableStateOf(PlusSettings.privacyChips(context)) }
-            SwitchRow(
-                "Camera and microphone in use",
-                "Shows a green chip under the header while any app is using the camera or the microphone.",
-                privacy,
-            ) {
-                privacy = it
-                PlusSettings.put(context, PlusSettings.PRIVACY_CHIPS, it)
-            }
-            Divider()
-            var activeApps by remember { mutableStateOf(PlusSettings.activeApps(context)) }
-            SwitchRow(
-                "Active apps",
-                "A button listing the apps running in the background, each with Stop. With Shizuku, Stop ends the app in one tap.",
-                activeApps,
-            ) {
-                activeApps = it
-                PlusSettings.put(context, PlusSettings.ACTIVE_APPS, it)
-            }
-            Divider()
-            var netSpeed by remember { mutableStateOf(PlusSettings.networkSpeed(context)) }
-            SwitchRow(
-                "Network speed",
-                "The download and upload speed under the clock in the shade's header.",
-                netSpeed,
-            ) {
-                netSpeed = it
-                PlusSettings.put(context, PlusSettings.NETWORK_SPEED, it)
-            }
+    }
+}
+
+/** The "Plus" label that starts a page's Plus subsection, with its cards below. */
+@Composable
+private fun PlusSubsection(content: @Composable () -> Unit) {
+    Column(
+        verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 8.dp)) {
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Default.AutoAwesome,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(end = 6.dp),
+            )
+            Text(
+                "Plus",
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
+            )
         }
+        HorizontalDivider(color = MaterialTheme.colorScheme.primary.copy(alpha = 0.25f), modifier = Modifier.padding(horizontal = 8.dp))
+        content()
     }
 }
 

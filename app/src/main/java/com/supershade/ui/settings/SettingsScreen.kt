@@ -3591,7 +3591,14 @@ fun SettingsScreen(
 
         if (page == SettingsPage.FEEDBACK) {
             FeedbackSettingsPage()
+            com.supershade.plus.PlusPopupsSection()
         }
+
+        // Plus: each page's Plus subsection, at its end.
+        if (page == SettingsPage.GESTURES) com.supershade.plus.PlusGesturesSection(shizukuConnected = shizukuOk)
+        if (page == SettingsPage.APPEARANCE) com.supershade.plus.PlusAppearanceSection()
+        if (page == SettingsPage.TILES) com.supershade.plus.PlusTilesSection()
+        if (page == SettingsPage.NOTIFICATIONS) com.supershade.plus.PlusNotificationsSection()
 
         if (page == SettingsPage.PLUS) {
             com.supershade.plus.PlusSettingsPage(shizukuConnected = shizukuOk)
