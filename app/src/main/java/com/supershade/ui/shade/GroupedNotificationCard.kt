@@ -147,15 +147,60 @@ fun GroupedNotificationCard(
 
     val swipeState = rememberFluidSwipeState(key = group.groupKey ?: group.packageName)
 
+    // Plus: the swipe right / left setting applies to the whole stack. A mail action presses each
+    // notification's own button (those without one are cleared), snooze snoozes them all; pin and
+    // open have no group meaning, so they do nothing on a stack (that side only rubber-bands).
+    val rightAction = remember(context) { com.supershade.plus.SwipeActions.right(context) }
+    val leftAction = remember(context) { com.supershade.plus.SwipeActions.left(context) }
+    fun effectiveGroupSwipe(towardsEnd: Boolean): com.supershade.plus.SwipeAction {
+        val action = if (towardsEnd) rightAction else leftAction
+        return when {
+            action.isAppAction && group.notifications.none { com.supershade.plus.SwipeActions.findAppAction(it, action) != null } ->
+                com.supershade.plus.SwipeAction.DISMISS
+            action.isAppAction || action == com.supershade.plus.SwipeAction.SNOOZE ||
+                action == com.supershade.plus.SwipeAction.DISMISS -> action
+            else -> com.supershade.plus.SwipeAction.NOTHING
+        }
+    }
+
     FluidSwipeToDismiss(
         state = swipeState,
-        onDismissed = { onDismissGroup() },
+        onDismissed = { towardsEnd ->
+            val action = effectiveGroupSwipe(towardsEnd)
+            when {
+                action.isAppAction -> {
+                    group.notifications.forEach { com.supershade.plus.SwipeActions.sendAppAction(it, action) }
+                    onDismissGroup()
+                    com.supershade.plus.SwipeActions.forgetUndo()
+                }
+                action == com.supershade.plus.SwipeAction.SNOOZE ->
+                    group.notifications.forEach { onSnooze(it.key, com.supershade.plus.SwipeActions.SNOOZE_MS) }
+                action == com.supershade.plus.SwipeAction.DISMISS -> onDismissGroup()
+                else -> Unit
+            }
+        },
         // Persistent ones too: dismissing those snoozes them, which also hides them from the system shade.
-        enableStartToEnd = true,
-        enableEndToStart = true,
+        enableStartToEnd = effectiveGroupSwipe(true) != com.supershade.plus.SwipeAction.NOTHING,
+        enableEndToStart = effectiveGroupSwipe(false) != com.supershade.plus.SwipeAction.NOTHING,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
-            SwipeDismissHint(swipeState, when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE_GROUP]"; is ShadeTheme.Nothing -> "CLEAR GROUP"; else -> "Clear group" })
+            val action = effectiveGroupSwipe(swipeState.offsetPx > 0f)
+            if (action == com.supershade.plus.SwipeAction.NOTHING) return@FluidSwipeToDismiss
+            val label = when (action) {
+                com.supershade.plus.SwipeAction.ARCHIVE -> "Archive all"
+                com.supershade.plus.SwipeAction.DELETE -> "Delete all"
+                com.supershade.plus.SwipeAction.MARK_READ -> "Mark all as read"
+                com.supershade.plus.SwipeAction.SNOOZE -> "Snooze all 1 hour"
+                else -> "Clear group"
+            }
+            SwipeDismissHint(
+                swipeState,
+                when (shadeTheme) {
+                    is ShadeTheme.Cyberpunk -> if (action == com.supershade.plus.SwipeAction.DISMISS) "[PURGE_GROUP]" else "[${label.uppercase().replace(' ', '_')}]"
+                    is ShadeTheme.Nothing -> label.uppercase()
+                    else -> label
+                },
+            )
         },
     ) {
         val dragProgress = swipeState.progress

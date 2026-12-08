@@ -114,6 +114,16 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.SHIZUKU_WARNING, it)
             }
             Divider()
+            SwipeActionRow("Swipe right", PlusSettings.SWIPE_RIGHT_ACTION, SwipeActions.right(context))
+            Spacer(Modifier.height(12.dp))
+            SwipeActionRow("Swipe left", PlusSettings.SWIPE_LEFT_ACTION, SwipeActions.left(context))
+            Text(
+                "Also used for pop-up notifications. Archive, Delete and Mark as read press a mail app's own button (Gmail, Outlook and others), so the app does it. Other notifications, or mail without that button, are dismissed instead; the hint shown while swiping says which. On a stack, mail actions, Snooze and Dismiss apply to every notification in it; Pin and Open do nothing there.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            Divider()
             var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
             SliderRow(
                 "Swipe-to-dismiss sensitivity",
@@ -486,6 +496,30 @@ private fun PanelActionRow(title: String, subtitle: String, key: String, initial
                     PlusSettings.put(context, key, value)
                 },
                 label = { Text(label) },
+            )
+        }
+    }
+}
+
+/** A choice of what a sideways swipe on a notification card does. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun SwipeActionRow(title: String, key: String, initial: SwipeAction) {
+    val context = LocalContext.current
+    var action by remember { mutableStateOf(initial) }
+    Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 4.dp),
+    ) {
+        SwipeAction.entries.forEach { value ->
+            androidx.compose.material3.FilterChip(
+                selected = action == value,
+                onClick = {
+                    action = value
+                    PlusSettings.put(context, key, value.key)
+                },
+                label = { Text(value.label) },
             )
         }
     }

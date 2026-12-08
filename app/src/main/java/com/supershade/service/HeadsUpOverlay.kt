@@ -351,8 +351,26 @@ class HeadsUpOverlay(
                                 onHide = {
                                     handler.post { dismissCurrent() }
                                 },
-                                onDismiss = {
-                                    notificationRepo?.cancelAndRemove(notification.key)
+                                onDismiss = { towardsRight ->
+                                    // Plus: the shade's swipe right / left setting applies here too.
+                                    val set = if (towardsRight) com.supershade.plus.SwipeActions.right(context) else com.supershade.plus.SwipeActions.left(context)
+                                    when (val action = com.supershade.plus.SwipeActions.effective(notification, set, canPin = notificationRepo != null)) {
+                                        com.supershade.plus.SwipeAction.ARCHIVE,
+                                        com.supershade.plus.SwipeAction.DELETE,
+                                        com.supershade.plus.SwipeAction.MARK_READ -> {
+                                            com.supershade.plus.SwipeActions.sendAppAction(notification, action)
+                                            notificationRepo?.cancelAndRemove(notification.key)
+                                            notificationRepo?.clearLastDismissed()
+                                        }
+                                        com.supershade.plus.SwipeAction.SNOOZE ->
+                                            notificationRepo?.snooze(notification.key, com.supershade.plus.SwipeActions.SNOOZE_MS)
+                                        com.supershade.plus.SwipeAction.PIN -> notificationRepo?.togglePin(notification.key)
+                                        com.supershade.plus.SwipeAction.OPEN ->
+                                            com.supershade.util.PendingIntents.openNotification(context, notification.contentIntent, notification.packageName)
+                                        // Nothing: the pop-up just goes away; the notification stays in the shade.
+                                        com.supershade.plus.SwipeAction.NOTHING -> Unit
+                                        com.supershade.plus.SwipeAction.DISMISS -> notificationRepo?.cancelAndRemove(notification.key)
+                                    }
                                     handler.post { dismissCurrent() }
                                 },
                                 onSnooze = { durationMs ->
@@ -586,7 +604,7 @@ class HeadsUpOverlay(
         opacity: Float = 0.9f,
         onTap: () -> Unit,
         onHide: () -> Unit,
-        onDismiss: () -> Unit,
+        onDismiss: (towardsRight: Boolean) -> Unit,
         onSnooze: (Long) -> Unit,
         onPauseAutoDismiss: () -> Unit,
         onPullDown: () -> Unit = {},
@@ -753,7 +771,7 @@ class HeadsUpOverlay(
                                             scope.launch {
                                                 val targetX = if (dx > 0) 1400f else -1400f
                                                 offsetX.animateTo(targetX, tween(180))
-                                                onDismiss()
+                                                onDismiss(dx > 0)
                                             }
                                         } else {
                                             // Snap back with fluid spring physics

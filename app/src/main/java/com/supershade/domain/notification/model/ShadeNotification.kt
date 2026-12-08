@@ -32,12 +32,16 @@ data class ShadeNotification(
     val isVipAlert: Boolean = false,
     /** A saved copy from the Vault: the system notification is gone (restart, or withdrawn while pinned). */
     val isRestored: Boolean = false,
+    /** A mail app's notification (category email, or a known mail app). Only these get the Plus swipe mail actions. */
+    val isEmail: Boolean = false,
 )
 
 data class NotificationAction(
     val label: String,
     val pendingIntent: android.app.PendingIntent?,
     val replyInput: android.app.RemoteInput? = null,
+    /** Notification.Action.SEMANTIC_ACTION_*: archive, delete, mark as read... (Plus swipe actions). */
+    val semanticAction: Int = android.app.Notification.Action.SEMANTIC_ACTION_NONE,
 )
 
 private const val MAX_TEXT_CHARS = 2000
@@ -118,6 +122,7 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
                 label = title,
                 pendingIntent = action.actionIntent,
                 replyInput = action.remoteInputs?.firstOrNull(),
+                semanticAction = action.semanticAction,
             ) else null
         } ?: emptyList(),
         isClearable = isClearable,
@@ -132,6 +137,8 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         isOngoing = (notification.flags and Notification.FLAG_ONGOING_EVENT != 0) || !isClearable,
         otpCode = com.supershade.domain.notification.OtpDetector.extractOtp(rawTitle, detectText, rawSubText),
         isVipAlert = com.supershade.domain.notification.OtpDetector.isVipAlert(rawTitle, detectText, rawSubText),
+        isEmail = notification.category == Notification.CATEGORY_EMAIL ||
+            packageName in com.supershade.plus.SwipeActions.MAIL_PACKAGES,
     )
 }
 

@@ -187,15 +187,54 @@ fun NotificationCard(
 
     val swipeState = rememberFluidSwipeState(key = notification.key)
 
+    // Plus: what a swipe right / left does (Settings -> SuperShade Plus -> Notifications). A mail
+    // action the notification has no button for, or a pin without pinning, falls back to dismissing.
+    val rightAction = remember(context) { com.supershade.plus.SwipeActions.right(context) }
+    val leftAction = remember(context) { com.supershade.plus.SwipeActions.left(context) }
+    fun effectiveSwipe(towardsEnd: Boolean): com.supershade.plus.SwipeAction {
+        // towardsEnd is the physical right (the swipe offset is in screen pixels, not layout direction).
+        val action = if (towardsEnd) rightAction else leftAction
+        return com.supershade.plus.SwipeActions.effective(notification, action, canPin = onTogglePin != null)
+    }
+    val onSwiped: (Boolean) -> Unit = { towardsEnd ->
+        when (val action = effectiveSwipe(towardsEnd)) {
+            com.supershade.plus.SwipeAction.ARCHIVE,
+            com.supershade.plus.SwipeAction.DELETE,
+            com.supershade.plus.SwipeAction.MARK_READ -> {
+                // The app clears its own notification once the button runs; remove the card now
+                // so it doesn't spring back while that happens.
+                com.supershade.plus.SwipeActions.sendAppAction(notification, action)
+                onDismiss()
+                com.supershade.plus.SwipeActions.forgetUndo()
+            }
+            com.supershade.plus.SwipeAction.SNOOZE ->
+                if (onSnooze != null) onSnooze(com.supershade.plus.SwipeActions.SNOOZE_MS) else onDismiss()
+            com.supershade.plus.SwipeAction.PIN -> onTogglePin?.invoke()
+            com.supershade.plus.SwipeAction.OPEN -> onClick()
+            com.supershade.plus.SwipeAction.NOTHING -> Unit
+            com.supershade.plus.SwipeAction.DISMISS -> onDismiss()
+        }
+    }
+
     FluidSwipeToDismiss(
         state = swipeState,
-        onDismissed = { onDismiss() },
+        onDismissed = onSwiped,
         // Persistent ones too: dismissing those snoozes them, which also hides them from the system shade.
-        enableStartToEnd = true,
-        enableEndToStart = true,
+        enableStartToEnd = rightAction != com.supershade.plus.SwipeAction.NOTHING,
+        enableEndToStart = leftAction != com.supershade.plus.SwipeAction.NOTHING,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
-            SwipeDismissHint(swipeState, when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE]"; is ShadeTheme.Nothing -> "DISMISS"; else -> "Dismiss" })
+            val action = effectiveSwipe(swipeState.offsetPx > 0f)
+            if (action == com.supershade.plus.SwipeAction.NOTHING) return@FluidSwipeToDismiss
+            val label = com.supershade.plus.SwipeActions.hintLabel(action, unpin = isPinned)
+            SwipeDismissHint(
+                swipeState,
+                if (action == com.supershade.plus.SwipeAction.DISMISS) {
+                    when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE]"; is ShadeTheme.Nothing -> "DISMISS"; else -> "Dismiss" }
+                } else {
+                    when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[${label.uppercase().replace(' ', '_')}]"; is ShadeTheme.Nothing -> label.uppercase(); else -> label }
+                },
+            )
         },
     ) {
         val dragProgress = swipeState.progress

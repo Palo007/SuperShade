@@ -27,6 +27,8 @@ object PlusSettings {
     const val PANEL_SYSTEM = "system"
     const val POPUP_BLUR = "popup_blur_percent"
     const val SWIPE_SENSITIVITY = "swipe_dismiss_sensitivity"
+    const val SWIPE_RIGHT_ACTION = "swipe_right_action"
+    const val SWIPE_LEFT_ACTION = "swipe_left_action"
     const val NOTIFICATION_VIBRATE = "notification_vibrate"
     const val POPUP_ANIMATION = "popup_genie_animation"
     const val BACKDROP_BLUR = "backdrop_blur_percent"
