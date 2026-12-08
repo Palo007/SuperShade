@@ -191,12 +191,15 @@ fun GroupedNotificationCard(
                 com.supershade.plus.SwipeAction.DELETE -> "Delete all"
                 com.supershade.plus.SwipeAction.MARK_READ -> "Mark all as read"
                 com.supershade.plus.SwipeAction.SNOOZE -> "Snooze all 1 hour"
-                else -> "Clear group"
+                else -> {
+                    val chosen = if (swipeState.offsetPx > 0f) rightAction else leftAction
+                    if (chosen.isAppAction) "Clear group · no ${chosen.label} button" else "Clear group"
+                }
             }
             SwipeDismissHint(
                 swipeState,
                 when (shadeTheme) {
-                    is ShadeTheme.Cyberpunk -> if (action == com.supershade.plus.SwipeAction.DISMISS) "[PURGE_GROUP]" else "[${label.uppercase().replace(' ', '_')}]"
+                    is ShadeTheme.Cyberpunk -> if (label == "Clear group") "[PURGE_GROUP]" else "[${label.uppercase().replace(' ', '_')}]"
                     is ShadeTheme.Nothing -> label.uppercase()
                     else -> label
                 },

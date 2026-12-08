@@ -224,12 +224,19 @@ fun NotificationCard(
         enableEndToStart = leftAction != com.supershade.plus.SwipeAction.NOTHING,
         modifier = modifier.fillMaxWidth(),
         backgroundContent = {
-            val action = effectiveSwipe(swipeState.offsetPx > 0f)
+            val towardsRight = swipeState.offsetPx > 0f
+            val action = effectiveSwipe(towardsRight)
             if (action == com.supershade.plus.SwipeAction.NOTHING) return@FluidSwipeToDismiss
-            val label = com.supershade.plus.SwipeActions.hintLabel(action, unpin = isPinned)
+            val chosen = if (towardsRight) rightAction else leftAction
+            // A mail action this notification has no button for: say why it only dismisses.
+            val label = if (action == com.supershade.plus.SwipeAction.DISMISS && chosen.isAppAction) {
+                "Dismiss · no ${chosen.label} button"
+            } else {
+                com.supershade.plus.SwipeActions.hintLabel(action, unpin = isPinned)
+            }
             SwipeDismissHint(
                 swipeState,
-                if (action == com.supershade.plus.SwipeAction.DISMISS) {
+                if (action == com.supershade.plus.SwipeAction.DISMISS && !chosen.isAppAction) {
                     when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[PURGE]"; is ShadeTheme.Nothing -> "DISMISS"; else -> "Dismiss" }
                 } else {
                     when (shadeTheme) { is ShadeTheme.Cyberpunk -> "[${label.uppercase().replace(' ', '_')}]"; is ShadeTheme.Nothing -> label.uppercase(); else -> label }

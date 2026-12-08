@@ -118,7 +118,7 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
             Spacer(Modifier.height(12.dp))
             SwipeActionRow("Swipe left", PlusSettings.SWIPE_LEFT_ACTION, SwipeActions.left(context))
             Text(
-                "Also used for pop-up notifications. Archive, Delete and Mark as read press a mail app's own button (Gmail, Outlook and others), so the app does it. Other notifications, or mail without that button, are dismissed instead; the hint shown while swiping says which. On a stack, mail actions, Snooze and Dismiss apply to every notification in it; Pin and Open do nothing there.",
+                "Also used for pop-up notifications. Archive, Delete and Mark as read press a mail app's own button (Gmail, Outlook and others), so the app does it. Other notifications, or mail without that button, are dismissed instead; the hint shown while swiping says which. Gmail shows Archive or Delete depending on its own setting (Gmail → Settings → General settings → Default notification action). On a stack, mail actions, Snooze and Dismiss apply to every notification in it; Pin and Open do nothing there.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
