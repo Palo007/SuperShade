@@ -93,6 +93,7 @@ private val searchIndex: List<Pair<String, SettingsPage>> = listOf(
     "Accessibility service" to SettingsPage.SETUP,
     "Modify system settings" to SettingsPage.SETUP,
     "Shizuku" to SettingsPage.SETUP,
+    "Swipe right / swipe left actions (archive, delete, mark as read)" to SettingsPage.PLUS,
     "Panel layout: together or separate" to SettingsPage.GESTURES,
     "Status bar pull split" to SettingsPage.GESTURES,
     "Panel switcher pill" to SettingsPage.GESTURES,

@@ -1,6 +1,9 @@
 package com.supershade.plus
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -114,15 +117,10 @@ fun PlusSettingsPage(shizukuConnected: Boolean) {
                 PlusSettings.put(context, PlusSettings.SHIZUKU_WARNING, it)
             }
             Divider()
+            SwipeActionsHeader()
             SwipeActionRow("Swipe right", PlusSettings.SWIPE_RIGHT_ACTION, SwipeActions.right(context))
             Spacer(Modifier.height(12.dp))
             SwipeActionRow("Swipe left", PlusSettings.SWIPE_LEFT_ACTION, SwipeActions.left(context))
-            Text(
-                "Also used for pop-up notifications. Archive, Delete and Mark as read press a mail app's own button (Gmail, Outlook and others), so the app does it. Other notifications, or mail without that button, are dismissed instead; the hint shown while swiping says which. Gmail shows Archive or Delete depending on its own setting (Gmail → Settings → General settings → Default notification action). On a stack, mail actions, Snooze and Dismiss apply to every notification in it; Pin and Open do nothing there.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 8.dp),
-            )
             Divider()
             var swipe by remember { mutableIntStateOf(PlusSettings.swipeSensitivity(context)) }
             SliderRow(
@@ -498,6 +496,58 @@ private fun PanelActionRow(title: String, subtitle: String, key: String, initial
                 label = { Text(label) },
             )
         }
+    }
+}
+
+/** "Swipe actions" title with an info button that explains how the mail actions work. */
+@Composable
+private fun SwipeActionsHeader() {
+    var showInfo by remember { mutableStateOf(false) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text("Swipe actions", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+            Text(
+                "What swiping a notification right or left does, in the shade and on pop-ups.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        androidx.compose.material3.IconButton(onClick = { showInfo = true }) {
+            androidx.compose.material3.Icon(
+                androidx.compose.material.icons.Icons.Outlined.Info,
+                contentDescription = "How swipe actions work",
+                tint = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    if (showInfo) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showInfo = false },
+            icon = { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Outlined.Info, contentDescription = null) },
+            title = { Text("How swipe actions work") },
+            text = {
+                Column(
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    InfoPoint("Mail actions", "Archive, Delete and Mark as read press the mail app's own button on the notification (Gmail, Outlook, K-9, FairEmail and others), so the app itself archives, deletes or marks the mail.")
+                    InfoPoint("No matching button", "If a notification doesn't have that button, or isn't from a mail app, the swipe just dismisses it. The hint shown while you swipe says which, for example \"Dismiss · no Delete button\".")
+                    InfoPoint("Gmail", "Gmail shows Archive or Delete, never both, plus Mark as read and Reply. To get Delete, open Gmail → Settings → General settings → Default notification action and pick Delete.")
+                    InfoPoint("Stacks", "On a stack of notifications, the mail actions, Snooze and Dismiss apply to every notification in it. Pin and Open do nothing there.")
+                    InfoPoint("No undo", "After Archive or Delete there's no Undo: the app has already done it. Undo it in the mail app.")
+                }
+            },
+            confirmButton = { androidx.compose.material3.TextButton(onClick = { showInfo = false }) { Text("Got it") } },
+        )
+    }
+}
+
+@Composable
+private fun InfoPoint(title: String, body: String) {
+    Column {
+        Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
+        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
