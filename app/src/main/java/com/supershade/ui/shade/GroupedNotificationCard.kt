@@ -169,9 +169,8 @@ fun GroupedNotificationCard(
             val action = effectiveGroupSwipe(towardsEnd)
             when {
                 action.isAppAction -> {
-                    group.notifications.forEach { com.supershade.plus.SwipeActions.sendAppAction(it, action) }
-                    onDismissGroup()
-                    com.supershade.plus.SwipeActions.forgetUndo()
+                    // runAppAction dismisses the ones without that button (or whose button fails).
+                    group.notifications.forEach { com.supershade.plus.SwipeActions.runAppAction(it, action) }
                 }
                 action == com.supershade.plus.SwipeAction.SNOOZE ->
                     group.notifications.forEach { onSnooze(it.key, com.supershade.plus.SwipeActions.SNOOZE_MS) }

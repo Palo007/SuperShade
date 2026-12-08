@@ -71,6 +71,12 @@ class NotificationRepository(
         private const val SNOOZE_GRACE_MS = 3_000L
 
         /**
+         * How long a notification whose own button was pressed by a swipe (archive, delete, mark as
+         * read) may stay in Android before SuperShade cancels it itself.
+         */
+        const val APP_ACTION_GRACE_MS = 15_000L
+
+        /**
          * Returns true if [sbn] is an ongoing notification from a known media/recording app.
          */
         private fun isMediaOnlyNotification(sbn: android.service.notification.StatusBarNotification): Boolean {
@@ -376,6 +382,13 @@ class NotificationRepository(
 
     fun onNotificationPosted(sbn: StatusBarNotification) {
         activeSbns[sbn.key] = sbn
+        // A swipe pressed this notification's own button: keep the same post hidden while the
+        // app acts on it; a new post from the app (an update) shows as usual.
+        val awaited = awaitingApp[sbn.key]
+        if (awaited != null) {
+            if (awaited == sbn.postTime) return
+            awaitingApp.remove(sbn.key)
+        }
 
         // Apps like Samsung Voice Recorder post an ongoing MediaStyle service notification
         // while also registering a MediaSession. Suppress them from the notification feed;
@@ -452,6 +465,7 @@ class NotificationRepository(
 
     fun onNotificationRemoved(key: String, reason: Int = 0) {
         activeSbns.remove(key)
+        awaitingApp.remove(key)
         sortTimes.remove(key)
         if (_voiceRecorderNotification.value?.key == key) {
             _voiceRecorderNotification.value = null
@@ -540,6 +554,31 @@ class NotificationRepository(
         if (summary.isSummary && summary.isClearable && summary.key !in _pinnedKeys.value) {
             canceller?.invoke(summary.key)
         }
+    }
+
+    /** key -> postTime of a notification whose own button a swipe pressed; hidden while the app acts. */
+    private val awaitingApp = java.util.concurrent.ConcurrentHashMap<String, Long>()
+    private val mainHandler by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+
+    /**
+     * A swipe pressed [key]'s own button (archive, delete, mark as read). The card goes from the
+     * shade, but the notification is NOT cancelled in Android: cancelling it fires the app's
+     * "notification cleared" intent alongside the action, and Gmail then drops the archive (the
+     * mail stays unread in the inbox). The app removes its notification itself once the action
+     * runs. If the app posts an update (an "Archived · Undo" notice, say) it shows again; if it
+     * leaves the very same notification there for [APP_ACTION_GRACE_MS], it is cancelled then.
+     */
+    fun removeAfterAppAction(key: String) {
+        val sbn = activeSbns[key]
+        _notifications.update { current -> current.filter { it.key != key } }
+        if (sbn == null) return
+        awaitingApp[key] = sbn.postTime
+        mainHandler.postDelayed({
+            val stamp = awaitingApp[key] ?: return@postDelayed
+            val live = activeSbns[key]
+            awaitingApp.remove(key)
+            if (live != null && live.postTime == stamp) cancelAndRemove(key)
+        }, APP_ACTION_GRACE_MS)
     }
 
     fun cancelAndRemove(key: String) {

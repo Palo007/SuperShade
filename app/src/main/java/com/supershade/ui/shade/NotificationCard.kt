@@ -201,11 +201,8 @@ fun NotificationCard(
             com.supershade.plus.SwipeAction.ARCHIVE,
             com.supershade.plus.SwipeAction.DELETE,
             com.supershade.plus.SwipeAction.MARK_READ -> {
-                // The app clears its own notification once the button runs; remove the card now
-                // so it doesn't spring back while that happens.
-                com.supershade.plus.SwipeActions.sendAppAction(notification, action)
-                onDismiss()
-                com.supershade.plus.SwipeActions.forgetUndo()
+                // Presses the app's button and hides the card; the app clears its own notification.
+                com.supershade.plus.SwipeActions.runAppAction(notification, action)
             }
             com.supershade.plus.SwipeAction.SNOOZE ->
                 if (onSnooze != null) onSnooze(com.supershade.plus.SwipeActions.SNOOZE_MS) else onDismiss()

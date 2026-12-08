@@ -358,9 +358,7 @@ class HeadsUpOverlay(
                                         com.supershade.plus.SwipeAction.ARCHIVE,
                                         com.supershade.plus.SwipeAction.DELETE,
                                         com.supershade.plus.SwipeAction.MARK_READ -> {
-                                            com.supershade.plus.SwipeActions.sendAppAction(notification, action)
-                                            notificationRepo?.cancelAndRemove(notification.key)
-                                            notificationRepo?.clearLastDismissed()
+                                            com.supershade.plus.SwipeActions.runAppAction(notification, action)
                                         }
                                         com.supershade.plus.SwipeAction.SNOOZE ->
                                             notificationRepo?.snooze(notification.key, com.supershade.plus.SwipeActions.SNOOZE_MS)

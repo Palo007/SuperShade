@@ -108,15 +108,26 @@ object SwipeActions {
     fun hintLabel(action: SwipeAction, unpin: Boolean = false): String =
         if (action == SwipeAction.PIN && unpin) "Unpin" else action.label
 
+    private fun repo(): com.supershade.domain.notification.NotificationRepository? = runCatching {
+        org.koin.java.KoinJavaComponent.get<com.supershade.domain.notification.NotificationRepository>(
+            com.supershade.domain.notification.NotificationRepository::class.java,
+        )
+    }.getOrNull()
+
     /**
-     * After a mail action: the mail is archived or deleted in the app, so an Undo that only
-     * brings the card back would show a dead notification. Drop it.
+     * Runs a mail [action] from a swipe: presses the notification's own button and takes the card
+     * out of the shade WITHOUT cancelling the notification in Android (see
+     * NotificationRepository.removeAfterAppAction: a cancel makes Gmail drop the archive). If the
+     * button can't be sent, the notification is dismissed as usual. No Undo either way: the mail
+     * is already archived or deleted in the app.
      */
-    fun forgetUndo() {
-        runCatching {
-            org.koin.java.KoinJavaComponent.get<com.supershade.domain.notification.NotificationRepository>(
-                com.supershade.domain.notification.NotificationRepository::class.java,
-            ).clearLastDismissed()
+    fun runAppAction(notification: ShadeNotification, action: SwipeAction) {
+        val repo = repo() ?: return
+        if (sendAppAction(notification, action)) {
+            repo.removeAfterAppAction(notification.key)
+            repo.clearLastDismissed()
+        } else {
+            repo.cancelAndRemove(notification.key)
         }
     }
 
