@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import rikka.shizuku.Shizuku
 
@@ -187,8 +188,55 @@ class StatusBarGovernor(
      * Sets the Shizuku helper's own status bar disable flags. Unlike `cmd statusbar`, these are
      * dropped by the system when the helper dies, so they can't outlive SuperShade.
      */
-    fun setHelperDisableFlags(what1: Int, what2: Int): Boolean =
-        try { commander?.setStatusBarDisabled(what1, what2) == true } catch (e: Exception) { false }
+    fun setHelperDisableFlags(what1: Int, what2: Int): Boolean {
+        helperFlags = what1 to what2
+        return try { commander?.setStatusBarDisabled(what1, what2) == true } catch (e: Exception) { false }
+    }
+
+    /** The helper's flags as last set, so [pressTileViaControlCenter] can lift and restore them. */
+    @Volatile private var helperFlags = 0 to 0
+    /** Set during [pressTileViaControlCenter], so periodic re-blocks (StrictBlock) don't cut it short. */
+    @Volatile private var pressingControlCenter = false
+    private val controlCenterLock = kotlinx.coroutines.sync.Mutex()
+
+    /**
+     * Presses another app's Quick Settings tile the only way HyperOS allows: through its own
+     * Control Center. SystemUI binds a tile's service only while the panel is open, and drops
+     * `click-tile` for unbound tiles ("CustomTileExt ... isBound: false"), so: lift SuperShade's
+     * panel block, open Control Center, wait for the tiles to bind, press, close, block again.
+     * Control Center shows for about half a second. Returns false without Shizuku.
+     */
+    suspend fun pressTileViaControlCenter(component: String): Boolean = withContext(Dispatchers.IO) {
+        if (!connector.hasPermission()) return@withContext false
+        controlCenterLock.withLock {
+            val (h1, h2) = helperFlags
+            val helperBlocked = h1 != 0 || h2 != 0
+            pressingControlCenter = true
+            try {
+                if (helperBlocked) {
+                    try { commander?.setStatusBarDisabled(0, 0) } catch (_: Exception) {}
+                }
+                runShell("cmd", "statusbar", "send-disable-flag", "none")
+                if (!runShell("cmd", "statusbar", "expand-settings")) return@withLock false
+                kotlinx.coroutines.delay(CONTROL_CENTER_BIND_MS)
+                runShell("cmd", "statusbar", "click-tile", component)
+            } finally {
+                // Must run even if the tap's coroutine was cancelled, or Control Center stays open
+                // with the block lifted.
+                withContext(kotlinx.coroutines.NonCancellable) {
+                    kotlinx.coroutines.delay(CONTROL_CENTER_AFTER_CLICK_MS)
+                    runShell("cmd", "statusbar", "collapse")
+                    pressingControlCenter = false
+                    // The live wishes, not the ones from before the press: SuperShade may have been
+                    // switched off (or the helper flags changed) meanwhile.
+                    if (shouldDisableExpansion) disableExpansion()
+                    if (helperBlocked && helperFlags == (h1 to h2)) {
+                        try { commander?.setStatusBarDisabled(h1, h2) } catch (_: Exception) {}
+                    }
+                }
+            }
+        }
+    }
 
     /** Starts the helper's home screen swipe watch; "maxX maxY" of the touchscreen, "" without one, null without the helper. */
     fun startHomeSwipe(listener: IHomeSwipeListener): String? =
@@ -225,6 +273,8 @@ class StatusBarGovernor(
 
     suspend fun disableExpansion(): Boolean {
         shouldDisableExpansion = true
+        // A Control Center press is under way; it blocks again itself when it's done.
+        if (pressingControlCenter) return true
         return runShell("cmd", "statusbar", "send-disable-flag", "statusbar-expansion") ||
             runShell("/system/bin/cmd", "statusbar", "send-disable-flag", "statusbar-expansion") ||
             runShell("sh", "-c", "cmd statusbar send-disable-flag statusbar-expansion")
@@ -371,4 +421,11 @@ class StatusBarGovernor(
 
     suspend fun takeScreenshot(): Boolean =
         runShell("input", "keyevent", "120")
+
+    private companion object {
+        /** Control Center open long enough for SystemUI to bind its tiles' services. */
+        const val CONTROL_CENTER_BIND_MS = 450L
+        /** Lets the tile handle the click before the panel closes again. */
+        const val CONTROL_CENTER_AFTER_CLICK_MS = 250L
+    }
 }

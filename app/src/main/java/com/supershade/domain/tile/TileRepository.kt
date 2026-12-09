@@ -69,7 +69,7 @@ class TileRepository(
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     torchEnabled = enabled
                     _tiles.value = _tiles.value.map { tile ->
-                        if (tile.id.lowercase().contains("flashlight")) tile.copy(isActive = enabled)
+                        if (tileActionFor(tile.id) == TileAction.FLASHLIGHT) tile.copy(isActive = enabled)
                         else tile
                     }
                 }
@@ -260,14 +260,15 @@ class TileRepository(
     private fun queryTileSubtitle(id: String): String? {
         val key = id.lowercase()
         if (key.startsWith("custom(") || key.contains("/")) return null
+        val canon = canonicalTileId(id).lowercase()
         return try {
-            when {
-                key.contains("wifi") || key.contains("internet") -> {
+            when (tileActionFor(id)) {
+                TileAction.WIFI -> {
                     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? android.net.wifi.WifiManager
                     if (wm?.isWifiEnabled != true) return null
                     com.supershade.util.WifiNames.current(context, governor) ?: "Connected"
                 }
-                key.contains("bt") || key.contains("bluetooth") -> {
+                TileAction.BT -> {
                     val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
                     val adapter = bm?.adapter
                     if (adapter?.isEnabled != true) return null
@@ -283,7 +284,7 @@ class TileRepository(
                         if (!name.isNullOrBlank()) name else "On"
                     } catch (_: Exception) { "On" }
                 }
-                key.contains("mute") || key.contains("volume") || key.contains("sound") -> {
+                TileAction.RINGER, TileAction.VOLUME_PANEL -> {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
                     when (am?.ringerMode) {
                         android.media.AudioManager.RINGER_MODE_VIBRATE -> "Vibrate"
@@ -292,18 +293,18 @@ class TileRepository(
                         else -> null
                     }
                 }
-                key.contains("rotation") || key.contains("rotationlock") -> {
+                TileAction.ROTATION -> {
                     val auto = Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
                     if (auto) "Auto rotate" else "Portrait"
                 }
-                key.contains("battery") || key.contains("batterymode") -> {
+                TileAction.BATTERY_SAVER -> {
                     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     if (pm?.isPowerSaveMode == true) "Power saving" else null
                 }
-                key.contains("flashlight") -> {
+                TileAction.FLASHLIGHT -> {
                     if (torchEnabled) "On" else null
                 }
-                key.contains("hotspot") -> {
+                TileAction.HOTSPOT -> {
                     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                     val isAp = try {
                         val m = wm?.javaClass?.getDeclaredMethod("isWifiApEnabled")
@@ -312,7 +313,7 @@ class TileRepository(
                     } catch (_: Exception) { false }
                     if (isAp) "Active" else null
                 }
-                key.contains("dnd") -> {
+                TileAction.DND -> {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     when (nm?.currentInterruptionFilter) {
                         NotificationManager.INTERRUPTION_FILTER_PRIORITY -> "Priority only"
@@ -321,14 +322,7 @@ class TileRepository(
                         else -> null
                     }
                 }
-                key.contains("alarm") -> {
-                    val am = context.getSystemService(AlarmManager::class.java)
-                    val next = am?.nextAlarmClock
-                    if (next != null)
-                        com.supershade.util.ClockFormat.time(Date(next.triggerTime))
-                    else null
-                }
-                key.contains("caffeinate") || key.contains("caffeine") -> {
+                TileAction.CAFFEINATE -> {
                     val timeout = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 30000)
                     when {
                         timeout >= 1_800_000 -> "30m"
@@ -338,12 +332,24 @@ class TileRepository(
                         else                 -> "30s"
                     }
                 }
-                key.contains("powermenu") || key.contains("power_menu") -> "Power"
-                key.contains("screenshot") -> "Capture"
-                else -> null
+                else -> when (canon) {
+                    "alarm" -> {
+                        val am = context.getSystemService(AlarmManager::class.java)
+                        val next = am?.nextAlarmClock
+                        if (next != null)
+                            com.supershade.util.ClockFormat.time(Date(next.triggerTime))
+                        else null
+                    }
+                    "powermenu" -> "Power"
+                    "screenshot" -> "Capture"
+                    else -> null
+                }
             }
         } catch (_: Exception) { null }
     }
+
+    /** Current real state of [id], for verifying a toggle took effect. */
+    fun readActiveState(id: String): Boolean = queryTileActiveState(id)
 
     private fun queryTileActiveState(id: String): Boolean {
         val key = id.lowercase()
@@ -351,49 +357,49 @@ class TileRepository(
         // Matching words inside the component name ("data", "bt", "sync"...) gave them random states.
         if (key.startsWith("custom(") || key.contains("/")) return false
         return try {
-            when {
-                key == "papermode" -> {
+            when (tileActionFor(id)) {
+                TileAction.PAPER_MODE -> {
                     Settings.System.getInt(context.contentResolver, "screen_paper_mode_enabled", 0) == 1
                 }
-                key.contains("wifi") || key.contains("internet") -> {
+                TileAction.WIFI -> {
                     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                     wm?.isWifiEnabled == true
                 }
-                key.contains("bt") || key.contains("bluetooth") -> {
+                TileAction.BT -> {
                     val bm = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
                     bm?.adapter?.isEnabled == true
                 }
-                key.contains("dark") || key.contains("uimodenight") -> {
+                TileAction.DARK -> {
                     (context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
                 }
-                key.contains("rotation") || key.contains("rotationlock") -> {
+                TileAction.ROTATION -> {
                     Settings.System.getInt(context.contentResolver, Settings.System.ACCELEROMETER_ROTATION, 0) == 1
                 }
-                key.contains("airplane") -> {
+                TileAction.AIRPLANE -> {
                     Settings.Global.getInt(context.contentResolver, Settings.Global.AIRPLANE_MODE_ON, 0) == 1
                 }
-                key.contains("location") -> {
+                TileAction.LOCATION -> {
                     val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
                     lm?.isLocationEnabled == true
                 }
-                key.contains("nfc") -> {
+                TileAction.NFC -> {
                     val nfc = NfcAdapter.getDefaultAdapter(context)
                     nfc?.isEnabled == true
                 }
-                key.contains("dnd") || key.contains("donotdisturb") -> {
+                TileAction.DND -> {
                     val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                     (nm?.currentInterruptionFilter ?: NotificationManager.INTERRUPTION_FILTER_ALL) != NotificationManager.INTERRUPTION_FILTER_ALL
                 }
-                key.contains("battery") || key.contains("batterymode") -> {
+                TileAction.BATTERY_SAVER -> {
                     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     pm?.isPowerSaveMode == true
                 }
-                key.contains("flashlight") -> torchEnabled
-                key.contains("cell") || key.contains("cellular") || key.contains("data") -> {
+                TileAction.FLASHLIGHT -> torchEnabled
+                TileAction.CELL -> {
                     val tm = context.getSystemService(Context.TELEPHONY_SERVICE) as? android.telephony.TelephonyManager
                     try { tm?.isDataEnabled == true } catch (_: Exception) { false }
                 }
-                key.contains("hotspot") -> {
+                TileAction.HOTSPOT -> {
                     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                     try {
                         val m = wm?.javaClass?.getDeclaredMethod("isWifiApEnabled")
@@ -401,25 +407,25 @@ class TileRepository(
                         (m?.invoke(wm) as? Boolean) == true
                     } catch (_: Exception) { false }
                 }
-                key.contains("mute") || key.contains("sound") -> {
+                TileAction.RINGER -> {
                     val am = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
                     am?.ringerMode == android.media.AudioManager.RINGER_MODE_NORMAL
                 }
-                key.contains("sync") -> {
+                TileAction.SYNC -> {
                     android.content.ContentResolver.getMasterSyncAutomatically()
                 }
-                key.contains("reducebright") || key.contains("extradim") -> {
+                TileAction.EXTRA_DIM -> {
                     Settings.Secure.getInt(context.contentResolver, "reduce_bright_colors_activated", 0) == 1
                 }
-                key.contains("bluelight") || key.contains("eyecomfort") -> {
+                TileAction.NIGHT_LIGHT -> {
                     Settings.System.getInt(context.contentResolver, "blue_light_filter", 0) == 1 ||
                     Settings.Secure.getInt(context.contentResolver, "night_display_activated", 0) == 1
                 }
-                key.contains("aod") || key.contains("alwayson") -> {
+                TileAction.AOD -> {
                     Settings.Secure.getInt(context.contentResolver, "aod_mode", 0) == 1 ||
                     Settings.Secure.getInt(context.contentResolver, "doze_always_on", 0) == 1
                 }
-                key.contains("caffeinate") || key.contains("caffeine") -> {
+                TileAction.CAFFEINATE -> {
                     val timeout = Settings.System.getInt(context.contentResolver, Settings.System.SCREEN_OFF_TIMEOUT, 30000)
                     timeout > 30000
                 }
