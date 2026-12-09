@@ -27,6 +27,14 @@
 
     <!-- Package visibility for ShizukuPlus and Shizuku managers -->
     <queries>
+        <!-- Apps that provide Quick Settings tiles: needed to open a tile's app when the system
+             won't let SuperShade press the tile itself (HyperOS). -->
+        <intent>
+            <action android:name="android.service.quicksettings.action.QS_TILE" />
+        </intent>
+        <intent>
+            <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+        </intent>
         <!-- Galaxy Buds plugins (Galaxy Wearable), for the media output menu's settings link. -->
         <intent>
             <action android:name="com.samsung.accessory.hearablemgr.ACTION_START_BUDS_UNITE_APPLICATION" />

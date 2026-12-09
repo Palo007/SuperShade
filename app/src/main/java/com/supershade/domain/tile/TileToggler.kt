@@ -62,6 +62,30 @@ class TileToggler(
                     }
                 }
 
+                // Other apps' tiles. On HyperOS, `click-tile` reaches Control Center but is dropped
+                // because the tile's service is only bound while Control Center itself is open
+                // (logcat: "CustomTileExt: handleClick ... TileServiceManager: isBound: false"),
+                // and nothing outside SystemUI may bind it. Open the tile's app instead of doing nothing.
+                // Checked before the word matching below, which misfires on component names.
+                isAppTile(tile) -> {
+                    if (clickTileIsDropped) openTileApp(tile) else governor.clickTile(tile.componentName!!)
+                }
+
+                // Settings tile: just opens Settings.
+                id == "settings" -> openSettings(tile)
+
+                // Wallet: the payment app, not the Settings home page.
+                id == "wallet" -> openWallet(tile)
+
+                // HyperOS reading mode: a plain system setting the display service watches.
+                id == "papermode" -> {
+                    if (governor.canRunPrivileged) {
+                        governor.putSetting("system", "screen_paper_mode_enabled", if (newState) "1" else "0")
+                    } else {
+                        openSettings(tile)
+                    }
+                }
+
                 // Plus: SystemUI's own recorder can't be clicked from outside; record through Shizuku instead.
                 id.contains("screenrecord") || id.contains("screen_record") -> {
                     val recording = com.supershade.plus.ScreenRecorder.toggle(context, governor)
@@ -92,7 +116,7 @@ class TileToggler(
                 // Do Not Disturb: direct NotificationManager or NotificationCollector listener
                 id.contains("dnd") || id.contains("donotdisturb") -> {
                     if (governor.canRunPrivileged) {
-                        governor.runShell("cmd", "notification", "set_dnd", if (newState) "on" else "off")
+                        governor.runShell("cmd", "notification", "set_dnd", if (newState) "priority" else "off")
                     } else {
                         val filter = if (newState) android.app.NotificationManager.INTERRUPTION_FILTER_PRIORITY
                                      else android.app.NotificationManager.INTERRUPTION_FILTER_ALL
@@ -158,9 +182,7 @@ class TileToggler(
                         }
                     } else {
                         try {
-                            val panelIntent = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(panelIntent)
+                            startScreen(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
                         } catch (_: Exception) {
                             openSettings(tile)
                         }
@@ -173,9 +195,7 @@ class TileToggler(
                         governor.runShell("svc", "nfc", if (newState) "enable" else "disable")
                     } else {
                         try {
-                            val panelIntent = Intent(Settings.Panel.ACTION_NFC)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(panelIntent)
+                            startScreen(Intent(Settings.Panel.ACTION_NFC))
                         } catch (_: Exception) {
                             openSettings(tile)
                         }
@@ -185,9 +205,7 @@ class TileToggler(
                 // Volume: native Floating Volume Panel
                 id.contains("volume") -> {
                     try {
-                        val panelIntent = Intent(Settings.Panel.ACTION_VOLUME)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        context.startActivity(panelIntent)
+                        startScreen(Intent(Settings.Panel.ACTION_VOLUME))
                     } catch (_: Exception) {
                         openSettings(tile)
                     }
@@ -199,9 +217,7 @@ class TileToggler(
                         governor.runShell("svc", "bluetooth", if (newState) "enable" else "disable")
                     } else if (newState) {
                         try {
-                            val intent = Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(intent)
+                            startScreen(Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
                         } catch (_: Exception) {
                             openSettings(tile)
                         }
@@ -216,9 +232,7 @@ class TileToggler(
                         governor.runShell("cmd", "connectivity", "airplane-mode", if (newState) "enable" else "disable")
                     } else {
                         try {
-                            val panelIntent = Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(panelIntent)
+                            startScreen(Intent(Settings.Panel.ACTION_INTERNET_CONNECTIVITY))
                         } catch (_: Exception) {
                             openSettings(tile)
                         }
@@ -231,9 +245,7 @@ class TileToggler(
                         governor.runShell("cmd", "connectivity", "tether", if (newState) "start-tethering" else "stop-tethering")
                     } else {
                         try {
-                            val tetherIntent = Intent("android.settings.TETHER_SETTINGS")
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            context.startActivity(tetherIntent)
+                            startScreen(Intent("android.settings.TETHER_SETTINGS"))
                         } catch (_: Exception) {
                             openSettings(tile)
                         }
@@ -292,7 +304,7 @@ class TileToggler(
 
                 // Dolby Atmos
                 id.contains("dolby") -> {
-                    if (governor.canRunPrivileged) {
+                    if (governor.canRunPrivileged && android.os.Build.MANUFACTURER.equals("samsung", ignoreCase = true)) {
                         governor.clickTile("com.sec.android.app.soundalive/.DolbyTile")
                     } else {
                         openSettings(tile)
@@ -338,11 +350,9 @@ class TileToggler(
 
     private fun launchWriteSettingsOrSettings(tile: TileDefinition) {
         try {
-            val intent = Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
+            startScreen(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS).apply {
                 data = android.net.Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
+            })
         } catch (_: Exception) {
             openSettings(tile)
         }
@@ -439,12 +449,16 @@ class TileToggler(
                 governor.runShell("svc", "data", if (newState) "enable" else "disable")
             }
             id.contains("dnd") || id.contains("donotdisturb") -> {
-                governor.runShell("cmd", "notification", "set_dnd", if (newState) "on" else "off")
+                governor.runShell("cmd", "notification", "set_dnd", if (newState) "priority" else "off")
             }
             id.contains("battery") || id.contains("batterymode") -> setBatterySaver(tile, newState)
             else -> {
-                val component = tile.componentName ?: tile.id
-                governor.clickTile(component)
+                if (clickTileIsDropped) {
+                    openSettings(tile)
+                } else {
+                    val component = tile.componentName ?: tile.id
+                    governor.clickTile(component)
+                }
             }
         }
     }
@@ -489,8 +503,78 @@ class TileToggler(
             "volume" -> Settings.ACTION_SOUND_SETTINGS
             else -> Settings.ACTION_SETTINGS
         }
-        try {
-            context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {}
+        if (!tryStartScreen(Intent(action)) && action != Settings.ACTION_SETTINGS) {
+            tryStartScreen(Intent(Settings.ACTION_SETTINGS))
+        }
+    }
+
+    /**
+     * Opens [intent] as a new screen. On success the shade has to get out of the way: it is an
+     * overlay on top of everything, so a screen opened under it looks like the tap did nothing.
+     * Throws like startActivity, so callers can fall back.
+     */
+    private fun startScreen(intent: Intent): Boolean {
+        context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        leftShade = true
+        return true
+    }
+
+    private fun tryStartScreen(intent: Intent?): Boolean =
+        intent != null && try { startScreen(intent) } catch (_: Exception) { false }
+
+    /** HyperOS / MIUI: SystemUI drops `click-tile` for any tile whose service isn't already bound. */
+    private val clickTileIsDropped: Boolean by lazy {
+        val maker = "${android.os.Build.MANUFACTURER} ${android.os.Build.BRAND}".lowercase()
+        maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco")
+    }
+
+    /** A tile provided by another app (a TileService), as opposed to a SystemUI built-in. */
+    private fun isAppTile(tile: TileDefinition): Boolean {
+        val component = tile.componentName ?: return false
+        if (!tile.id.startsWith("custom(") && !tile.id.contains("/")) return false
+        val pkg = android.content.ComponentName.unflattenFromString(component)?.packageName ?: return false
+        return pkg != "com.android.systemui"
+    }
+
+    /**
+     * Opens the app behind a third-party tile: its tile preferences screen (what a long press on
+     * the system tile opens), else the app itself, else its App info page.
+     */
+    private fun openTileApp(tile: TileDefinition) {
+        val cn = tile.componentName?.let { android.content.ComponentName.unflattenFromString(it) } ?: return
+        // Xiaomi's cast tile (MiLink) has no screen of its own: open the cast page.
+        if (cn.packageName == "com.milink.service" && tryStartScreen(Intent(Settings.ACTION_CAST_SETTINGS))) return
+        val pm = context.packageManager
+        val prefs = Intent(android.service.quicksettings.TileService.ACTION_QS_TILE_PREFERENCES)
+            .setPackage(cn.packageName)
+            .putExtra(Intent.EXTRA_COMPONENT_NAME, cn)
+        val opened = (pm.resolveActivity(prefs, 0) != null && tryStartScreen(prefs)) ||
+            tryStartScreen(pm.getLaunchIntentForPackage(cn.packageName)) ||
+            tryStartScreen(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+                    .setData(android.net.Uri.fromParts("package", cn.packageName, null))
+            )
+        if (opened) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                android.widget.Toast.makeText(
+                    context,
+                    "HyperOS only lets Control Center press \"${tile.label}\", so its app was opened",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
+
+    /** Opens the default payment app (Google Wallet...), else the contactless payment settings. */
+    private fun openWallet(tile: TileDefinition) {
+        val pm = context.packageManager
+        val defaultPkg = try {
+            Settings.Secure.getString(context.contentResolver, "nfc_payment_default_component")
+                ?.let { android.content.ComponentName.unflattenFromString(it)?.packageName }
+        } catch (_: Exception) { null }
+        val opened = listOfNotNull(defaultPkg, "com.google.android.apps.walletnfcrel")
+            .any { tryStartScreen(pm.getLaunchIntentForPackage(it)) } ||
+            tryStartScreen(Intent(Settings.ACTION_NFC_PAYMENT_SETTINGS))
+        if (!opened) openSettings(tile)
     }
 }

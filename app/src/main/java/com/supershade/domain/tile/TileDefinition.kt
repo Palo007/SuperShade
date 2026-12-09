@@ -41,6 +41,9 @@ val TILE_SETTINGS_ACTIONS: Map<String, String> = mapOf(
     "sync"         to Settings.ACTION_SYNC_SETTINGS,
     "datasaver"    to Settings.ACTION_DATA_ROAMING_SETTINGS,
     "onehanded"    to Settings.ACTION_ACCESSIBILITY_SETTINGS,
+    "settings"     to Settings.ACTION_SETTINGS,
+    "papermode"    to Settings.ACTION_DISPLAY_SETTINGS,
+    "dolby"        to Settings.ACTION_SOUND_SETTINGS,
 )
 
 val DEFAULT_TILES: List<String> = listOf(
@@ -135,7 +138,7 @@ fun canonicalTileId(raw: String): String {
         clean == "cast" || clean.contains("casttile") -> "cast"
         clean == "reducebrightcolors" || clean == "extra_dim" || clean == "extradim" || clean.contains("reducebrightcolorstile") -> "extra_dim"
         clean == "mute" || clean == "sound" || clean == "soundmode" || clean.contains("mutemodetile") || clean.contains("soundmodetile") -> "mute"
-        clean == "dnd" || clean == "donotdisturb" || clean.contains("dndtile") -> "dnd"
+        clean == "dnd" || clean == "donotdisturb" || clean == "quietmode" || clean.contains("dndtile") -> "dnd"
         clean == "flashlight" || clean == "torch" || clean.contains("flashlighttile") -> "flashlight"
         clean == "battery" || clean == "batterymode" || clean == "batterysaver" || clean.contains("batterysavertile") -> "battery"
         clean == "powershare" || clean == "wirelesspowersharing" || clean.contains("powersharetile") -> "powershare"
@@ -153,7 +156,10 @@ fun canonicalTileId(raw: String): String {
         clean == "work" || clean == "workprofile" || clean.contains("workmodetile") -> "work"
         clean == "quick_share" || clean == "quickshare" || clean == "nearby_share" || clean == "nearbyshare" || clean.contains("quicksharetile") -> "quick_share"
         clean == "smart_view" || clean == "smartview" || clean == "smartmirroring" || clean.contains("smartviewtile") -> "smart_view"
-        clean == "dolby" || clean == "dolby_atmos" || clean == "dolbyatmos" || clean.contains("dolbytile") -> "dolby"
+        // HyperOS calls its Dolby tile "dolbyatomssound".
+        clean == "dolby" || clean == "dolby_atmos" || clean == "dolbyatmos" || clean == "dolbyatomssound" || clean.contains("dolbytile") -> "dolby"
+        // HyperOS reading mode (warmer, paper-like screen).
+        clean == "papermode" || clean == "readingmode" || clean == "reading_mode" -> "papermode"
         clean == "aod" || clean == "alwaysondisplay" || clean == "always_on_display" || clean.contains("aodtile") -> "aod"
         clean == "modes" || clean == "routines" || clean.contains("modestile") -> "modes"
         clean == "secure_folder" || clean == "securefolder" || clean.contains("securefoldertile") -> "secure_folder"
@@ -256,6 +262,8 @@ val KNOWN_TILES: Map<String, Pair<String, TileCapability>> = mapOf(
 
     // Samsung One UI Specific
     "dolby"              to ("Dolby Atmos"       to TileCapability.FULL_TOGGLE),
+    "papermode"          to ("Reading mode"      to TileCapability.FULL_TOGGLE),
+    "settings"           to ("Settings"          to TileCapability.SETTINGS_INTENT),
     "Dolby"              to ("Dolby Atmos"       to TileCapability.FULL_TOGGLE),
     "dolby_atmos"        to ("Dolby Atmos"       to TileCapability.FULL_TOGGLE),
     "DolbyAtmos"         to ("Dolby Atmos"       to TileCapability.FULL_TOGGLE),

@@ -259,6 +259,7 @@ class TileRepository(
 
     private fun queryTileSubtitle(id: String): String? {
         val key = id.lowercase()
+        if (key.startsWith("custom(") || key.contains("/")) return null
         return try {
             when {
                 key.contains("wifi") || key.contains("internet") -> {
@@ -346,8 +347,14 @@ class TileRepository(
 
     private fun queryTileActiveState(id: String): Boolean {
         val key = id.lowercase()
+        // Other apps' tiles: their state lives in their own TileService, which SuperShade can't read.
+        // Matching words inside the component name ("data", "bt", "sync"...) gave them random states.
+        if (key.startsWith("custom(") || key.contains("/")) return false
         return try {
             when {
+                key == "papermode" -> {
+                    Settings.System.getInt(context.contentResolver, "screen_paper_mode_enabled", 0) == 1
+                }
                 key.contains("wifi") || key.contains("internet") -> {
                     val wm = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
                     wm?.isWifiEnabled == true
