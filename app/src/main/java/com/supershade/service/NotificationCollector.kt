@@ -68,7 +68,7 @@ class NotificationCollector : NotificationListenerService() {
                 android.util.Log.w(TAG, "cancelAllNotifications failed", e)
             }
         }
-        refreshNotifications()
+        refreshNotifications(reconnected = true)
     }
 
     override fun onListenerDisconnected() {
@@ -80,11 +80,12 @@ class NotificationCollector : NotificationListenerService() {
         repository.clearAller = null
     }
 
-    fun refreshNotifications() {
+    fun refreshNotifications(reconnected: Boolean = false) {
         try {
             val current = activeNotifications ?: return
-            current.forEach { repository.onNotificationPosted(it) }
-            repository.onListenerReplayed(current.map { it.key }.toSet())
+            repository.beginReplay()
+            current.forEach { repository.onNotificationPosted(it, replay = true) }
+            repository.onListenerReplayed(current.map { it.key }.toSet(), pruneMissing = reconnected)
         } catch (_: Exception) {}
         try {
             val snoozed = snoozedNotifications?.toList().orEmpty()

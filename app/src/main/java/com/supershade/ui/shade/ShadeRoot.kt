@@ -435,6 +435,7 @@ fun ShadeRoot(
                     val v = p.velocityPxPerSec
                     val progress = p.distancePx / screenHeightPx
                     val open = v > flingPxPerSec || (v > -flingPxPerSec && progress > pullOpenFraction)
+                    viewModel.trace("settle ${if (open) "open" else "close"} p=${"%.2f".format(progress)} v=${v.toInt()}")
                     viewModel.pullConsumed()
                     if (open) {
                         haptics.sheetSnap(expanded = true)

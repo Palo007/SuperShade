@@ -173,7 +173,28 @@ class NotificationRepository(
     }
 
     /** The listener replayed what is live: forget Vault rows removed while SuperShade wasn't running. */
-    fun onListenerReplayed(activeKeys: Set<String>) {
+    fun onListenerReplayed(activeKeys: Set<String>, pruneMissing: Boolean = false) {
+        val newest = synchronized(replayNew) { replayNew.maxByOrNull { it.postTime }.also { replayNew.clear() } }
+        newest?.let { _newNotifications.tryEmit(it) }
+        // Notifications removed while the listener was away are gone: drop their rows.
+        // Restored (Vault) copies and pinned rows stay. Only after a reconnect: an open-time
+        // refresh must not take away a row the user just brought back with Undo.
+        val pinned = _pinnedKeys.value
+        val stale = if (!pruneMissing) emptySet() else _notifications.value.filter { !it.isRestored && it.key !in activeKeys && it.key !in pinned }.map { it.key }.toSet()
+        if (stale.isNotEmpty()) {
+            stale.forEach { activeSbns.remove(it); sortTimes.remove(it); vault?.delete(it) }
+            _notifications.update { list -> list.filterNot { it.key in stale } }
+        }
+        // A pinned row whose notification went away stays, as a restored copy (as on removal).
+        val gonePinned = if (!pruneMissing) emptyList() else _notifications.value.filter {
+            !it.isRestored && it.key in pinned && it.key !in activeKeys && it.isVaultable()
+        }.map { it.key }.toSet()
+        if (gonePinned.isNotEmpty()) {
+            gonePinned.forEach { activeSbns.remove(it); vault?.markRestored(it) }
+            _notifications.update { list ->
+                list.map { if (it.key in gonePinned) it.copy(isRestored = true, actions = emptyList(), contentIntent = null) else it }
+            }
+        }
         val saved = vaultLiveKeys
         vaultLiveKeys = emptySet()
         vault?.pruneLive(activeKeys, saved)
@@ -382,7 +403,13 @@ class NotificationRepository(
             .map { it.packageName }
             .distinct()
 
-    fun onNotificationPosted(sbn: StatusBarNotification) {
+    /** New notifications found by a listener replay; only the newest gets a pop-up. */
+    private val replayNew = java.util.Collections.synchronizedList(mutableListOf<ShadeNotification>())
+
+    /** Called before a listener replay: drops leftovers of a replay that failed part-way. */
+    fun beginReplay() = replayNew.clear()
+
+    fun onNotificationPosted(sbn: StatusBarNotification, replay: Boolean = false) {
         activeSbns[sbn.key] = sbn
         // A swipe pressed this notification's own button: keep the same post hidden while the
         // app acts on it; a new post from the app (an update) shows as usual.
@@ -461,7 +488,9 @@ class NotificationRepository(
         val ownApp = shade.packageName == "com.supershade" || shade.packageName.startsWith("com.supershade.")
         val ownAlert = ownApp && shade.channelId == com.supershade.plus.ShizukuWatch.CHANNEL_ID
         if (isNew && !shade.isGroupSummary && !shade.isOngoing && (!ownApp || ownAlert)) {
-            _newNotifications.tryEmit(shade)
+            // A replay after the listener reconnects (often at unlock) would pop up everything
+            // that came in meanwhile, one after another. Collect them; one pop-up follows.
+            if (replay) replayNew += shade else _newNotifications.tryEmit(shade)
         }
     }
 

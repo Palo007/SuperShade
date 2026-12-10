@@ -187,6 +187,11 @@ class HeadsUpOverlay(
     private var lastShownAtMs = 0L
     /** key -> postTime of the last pop-up shown, so the same event delivered twice shows once. */
     private val shownPostTimes = LinkedHashMap<String, Long>()
+    private var lastAddedAtMs = 0L
+    /** Shortest time a burst card stays before the next one replaces it. */
+    private val BURST_GAP_MS = 700L
+    private var burstPending: Pair<ShadeNotification, Long>? = null
+    private var burstFlushScheduled = false
 
     /** (Re)arms the auto-dismiss: a touch on the pop-up extends it instead of cancelling it for good. */
     private fun scheduleDismiss(ms: Long) {
@@ -283,6 +288,22 @@ class HeadsUpOverlay(
             if (notification.key == lastShownKey && nowMs - lastShownAtMs < 1_200L) return@post
             // The same notification event can arrive from two collectors; show it once.
             if (shownPostTimes[notification.key] == notification.postTime) return@post
+            // A burst: a card went up moments ago. Swapping windows for every arrival makes the
+            // top of the screen jump, so hold the latest one and show it when the gap is over.
+            val sinceAdd = nowMs - lastAddedAtMs
+            if (currentView != null && sinceAdd < BURST_GAP_MS) {
+                burstPending = notification to autoDismissMs
+                if (!burstFlushScheduled) {
+                    burstFlushScheduled = true
+                    handler.postDelayed({
+                        burstFlushScheduled = false
+                        burstPending?.let { (n, ms) -> burstPending = null; show(n, ms) }
+                    }, BURST_GAP_MS - sinceAdd)
+                }
+                return@post
+            }
+            burstPending = null
+            lastAddedAtMs = nowMs
             shownPostTimes[notification.key] = notification.postTime
             if (shownPostTimes.size > 64) shownPostTimes.remove(shownPostTimes.keys.first())
             lastShownKey = notification.key
@@ -566,6 +587,8 @@ class HeadsUpOverlay(
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        burstFlushScheduled = false
+        burstPending = null
         mediaPinned = false
         lastMedia = null
         dismissCurrent()
@@ -578,9 +601,16 @@ class HeadsUpOverlay(
         return remember(ctx) { (com.supershade.plus.PlusSettings.zoneExtraDp(ctx) + 4).dp }
     }
 
-    /** Removes any pop-up now (shade opened, screen off). Safe from any thread. */
+    /**
+     * Removes any pop-up now (shade opened, screen off), and a burst card still waiting.
+     * A pinned media pop-up stays: the user asked for it to stay. Safe from any thread.
+     */
     fun dismissAll() {
-        handler.post { dismissCurrent() }
+        handler.post {
+            burstPending = null
+            if (mediaPopupShowing && mediaPinned) return@post
+            dismissCurrent()
+        }
     }
 
     private fun dismissCurrent() {

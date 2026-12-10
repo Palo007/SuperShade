@@ -131,7 +131,10 @@ class ShadeService : Service() {
         )
 
         // Plus: a pull down on a pop-up opens the shade.
-        headsUpOverlay.onPullDown = { shadeViewModel.open(false) }
+        headsUpOverlay.onPullDown = {
+            shadeViewModel.pullConsumed()
+            shadeViewModel.open(false)
+        }
         headsUpOverlay.shadeOpen = { shadeViewModel.state.value.isOpen }
         // The shade opened over a pop-up: the pop-up goes.
         shadeViewModel.state.map { it.isOpen }.distinctUntilChanged()
@@ -140,6 +143,8 @@ class ShadeService : Service() {
         // Screen off: leave no half-open shade or pull behind for the next unlock.
         val screenOffReceiver = object : android.content.BroadcastReceiver() {
             override fun onReceive(context: android.content.Context, intent: Intent) {
+                // HyperOS can deliver this broadcast very late: only act if the screen is off now.
+                if (getSystemService(android.os.PowerManager::class.java)?.isInteractive != false) return
                 shadeViewModel.pullConsumed()
                 if (shadeViewModel.state.value.isOpen) shadeViewModel.close()
                 headsUpOverlay.dismissAll()
@@ -285,8 +290,12 @@ class ShadeService : Service() {
         if (intent?.action == ACTION_OPEN_SHADE) {
             val expandQs = intent.getBooleanExtra(EXTRA_EXPAND_QS, false)
             // Not a finger pull: clear any leftover pull so the shade slides in visibly.
-            if (!intent.getBooleanExtra(EXTRA_FROM_PULL, false)) shadeViewModel.pullConsumed()
-            shadeViewModel.open(expandQs)
+            // A finger pull already opened the shade itself; this late intent only keeps the
+            // service in the foreground. Opening again would undo a quick flick that closed it.
+            if (!intent.getBooleanExtra(EXTRA_FROM_PULL, false)) {
+                shadeViewModel.pullConsumed()
+                shadeViewModel.open(expandQs)
+            }
         }
         return START_STICKY
     }

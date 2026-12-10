@@ -30,7 +30,10 @@ class PullGestureDetector(
     private val onPull: (distancePx: Float) -> Unit,
     private val onRelease: (distancePx: Float, velocityPxPerSec: Float) -> Unit,
     private val onBrightness: ((Int) -> Unit)? = null,
+    private val trace: ((String) -> Unit)? = null,
 ) {
+    private var moves = 0
+    private var lastMoveTime = 0L
     private val haptics = SuperHaptics(context)
     private val density = context.resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
@@ -59,6 +62,8 @@ class PullGestureDetector(
 
             MotionEvent.ACTION_MOVE -> {
                 tracker?.addMovement(event)
+                moves++
+                lastMoveTime = event.eventTime
                 val dx = abs(event.rawX - startX)
                 val dy = event.rawY - startY
 
@@ -98,6 +103,7 @@ class PullGestureDetector(
                     vt?.addMovement(event)
                     vt?.computeCurrentVelocity(1000)
                     val velocity = if (event.actionMasked == MotionEvent.ACTION_CANCEL) 0f else vt?.yVelocity ?: 0f
+                    trace?.invoke("up action=${event.actionMasked} moves=$moves gap=${event.eventTime - lastMoveTime}ms dur=${event.eventTime - event.downTime}ms v=${velocity.toInt()} hist=${event.historySize}")
                     onRelease((event.rawY - pullOriginY).coerceAtLeast(0f), velocity)
                 }
                 reset()
@@ -118,6 +124,7 @@ class PullGestureDetector(
     }
 
     private fun reset() {
+        moves = 0
         pulling = false
         lastDistance = 0f
         scrubbing = false

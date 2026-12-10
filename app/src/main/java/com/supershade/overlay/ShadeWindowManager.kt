@@ -205,12 +205,18 @@ class ShadeWindowManager(
     /** Adds the shade overlay to the window stack and notifies the ViewModel. */
     fun show(expandQs: Boolean = false) {
         showTimestampMs = System.currentTimeMillis()
+        val wasClosing = hideJob?.isActive == true
         hideJob?.cancel()
         hideJob = null
 
         if (overlayView != null) {
-            // Shown again while it was still closing: the blur comes back with it.
-            rampBlur(blurTarget, 220L)
+            // Shown again while it was still closing: the blur and the status-bar blocker come
+            // back with it. A repeat show() of an open shade (one open calls it several times)
+            // leaves the blur alone, so a pull in progress keeps driving it.
+            if (wasClosing) {
+                rampBlur(blurTarget, 220L)
+                attachStatusBarBlocker()
+            }
             if (!viewModel.state.value.isOpen) {
                 viewModel.open(expandQs = expandQs)
             }
@@ -282,6 +288,7 @@ class ShadeWindowManager(
     fun hide() {
         if (overlayView == null) return
         if (hideJob?.isActive == true) return
+        viewModel.trace("hide <- " + Throwable().stackTrace.drop(1).take(3).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" })
         detachStatusBarBlocker()
         viewModel.close()
         // Plus: if the panel has already left (swipe up, back, scrim) the blur is gone and the window can go at once.

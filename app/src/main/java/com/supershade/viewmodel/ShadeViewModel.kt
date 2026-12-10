@@ -63,9 +63,24 @@ class ShadeViewModel(
 
     fun pullDrag(distancePx: Float) { _pull.value = ShadePull.Dragging(distancePx) }
     fun pullRelease(distancePx: Float, velocityPxPerSec: Float) {
+        trace("release d=${distancePx.toInt()} v=${velocityPxPerSec.toInt()}")
         _pull.value = ShadePull.Released(distancePx, velocityPxPerSec)
     }
-    fun pullConsumed() { _pull.value = ShadePull.Idle }
+    fun pullConsumed() {
+        if (_pull.value !is ShadePull.Idle) trace("pullConsumed from ${_pull.value::class.simpleName}")
+        _pull.value = ShadePull.Idle
+    }
+
+    /** Last shade events (open/close/pull), printed by the accessibility service's dump(). */
+    private val traceLog = ArrayDeque<String>()
+    fun trace(msg: String) {
+        synchronized(traceLog) {
+            val t = java.text.SimpleDateFormat("HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date())
+            traceLog.addLast("$t $msg")
+            while (traceLog.size > 40) traceLog.removeFirst()
+        }
+    }
+    fun traceDump(): List<String> = synchronized(traceLog) { traceLog.toList() }
 
     private var positionTickerJob: Job? = null
     private var brightnessJob: Job? = null
@@ -301,6 +316,7 @@ class ShadeViewModel(
     }
 
     fun open(expandQs: Boolean = false) {
+        if (!_state.value.isOpen) trace("open qs=$expandQs")
         _state.update {
             it.copy(
                 isOpen = true,
@@ -341,6 +357,7 @@ class ShadeViewModel(
     }
 
     fun close() {
+        if (_state.value.isOpen) trace("close <- ${Throwable().stackTrace.getOrNull(1)?.let { it.fileName + ":" + it.lineNumber }}")
         _state.update { it.copy(isOpen = false, isQsExpanded = false) }
         positionTickerJob?.cancel()
         positionTickerJob = null

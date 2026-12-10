@@ -261,12 +261,20 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             onPull = { d -> shadeViewModel.pullDrag(d) },
             onRelease = { d, v -> shadeViewModel.pullRelease(d, v) },
             onBrightness = { level -> scope.launch(Dispatchers.IO) { brightnessRepo.set(level) } },
+            trace = { shadeViewModel.trace(it) },
         )
 
         val view = View(this).apply {
             setOnTouchListener { v, event ->
                 // Let a pull that started before the shade opened finish; ignore new touches.
                 if (event.actionMasked == MotionEvent.ACTION_DOWN && shadeViewModel.state.value.isOpen) {
+                    return@setOnTouchListener false
+                }
+                // Locked: the shade can't show over the lock screen, so don't start a pull that
+                // would leave its drag behind for the next open.
+                if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+                ) {
                     return@setOnTouchListener false
                 }
                 detector.onTouch(v, event)
@@ -552,6 +560,9 @@ class SuperShadeAccessibilityService : AccessibilityService() {
      * spawning `cmd statusbar collapse` through Shizuku; the shell collapse stays as backup.
      */
     private fun redirectSystemShade(expandQs: Boolean = false) {
+        // Locked: SuperShade can't open here, so leave the system shade alone rather than
+        // closing it and showing nothing.
+        if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (_: Exception) {}
         }
@@ -753,6 +764,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         backDoubleTap.dump(writer)
         homeSwipe.dump(writer)
         writer.println("appInFront=${appInFront()} homes=${homePackages()}")
+        writer.println("pull=${shadeViewModel.pull.value}")
+        shadeViewModel.traceDump().forEach { writer.println("  $it") }
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
