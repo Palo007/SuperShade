@@ -73,6 +73,8 @@ class ShadeService : Service() {
         const val NOTIFICATION_ID = 1001
         const val ACTION_OPEN_SHADE = "com.supershade.action.OPEN_SHADE"
         const val EXTRA_EXPAND_QS = "expand_qs"
+        /** Set when a finger pull is already driving the shade: don't reset the pull. */
+        const val EXTRA_FROM_PULL = "from_pull"
     }
 
     // ---------------------------------------------------------------------------
@@ -130,6 +132,24 @@ class ShadeService : Service() {
 
         // Plus: a pull down on a pop-up opens the shade.
         headsUpOverlay.onPullDown = { shadeViewModel.open(false) }
+        headsUpOverlay.shadeOpen = { shadeViewModel.state.value.isOpen }
+        // The shade opened over a pop-up: the pop-up goes.
+        shadeViewModel.state.map { it.isOpen }.distinctUntilChanged()
+            .onEach { open -> if (open) headsUpOverlay.dismissAll() }
+            .launchIn(scope)
+        // Screen off: leave no half-open shade or pull behind for the next unlock.
+        val screenOffReceiver = object : android.content.BroadcastReceiver() {
+            override fun onReceive(context: android.content.Context, intent: Intent) {
+                shadeViewModel.pullConsumed()
+                if (shadeViewModel.state.value.isOpen) shadeViewModel.close()
+                headsUpOverlay.dismissAll()
+            }
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, screenOffReceiver, android.content.IntentFilter(Intent.ACTION_SCREEN_OFF),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+        this.screenOffReceiver = screenOffReceiver
 
         // Show peek cards for new notifications when the shade panel is closed.
         notificationRepo.newNotifications
@@ -265,7 +285,7 @@ class ShadeService : Service() {
         if (intent?.action == ACTION_OPEN_SHADE) {
             val expandQs = intent.getBooleanExtra(EXTRA_EXPAND_QS, false)
             // Not a finger pull: clear any leftover pull so the shade slides in visibly.
-            shadeViewModel.pullConsumed()
+            if (!intent.getBooleanExtra(EXTRA_FROM_PULL, false)) shadeViewModel.pullConsumed()
             shadeViewModel.open(expandQs)
         }
         return START_STICKY
@@ -282,8 +302,12 @@ class ShadeService : Service() {
         gestureOverlay?.attach()
     }
 
+    private var screenOffReceiver: android.content.BroadcastReceiver? = null
+
     override fun onDestroy() {
         super.onDestroy()
+        screenOffReceiver?.let { runCatching { unregisterReceiver(it) } }
+        screenOffReceiver = null
         com.supershade.plus.StrictBlock.stop(this)
         shizukuWatch?.stop()
         shizukuWatch = null

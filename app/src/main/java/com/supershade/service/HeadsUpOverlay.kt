@@ -179,9 +179,14 @@ class HeadsUpOverlay(
     /** A pull down on a pop-up opens the shade. Set by the shade service. */
     @Volatile var onPullDown: (() -> Unit)? = null
 
+    /** True while the shade is open: a pop-up must not be added above it. Set by the owners. */
+    @Volatile var shadeOpen: () -> Boolean = { false }
+
     // Both the shade service and the accessibility service post each notification: one pop-up, not two.
     private var lastShownKey: String? = null
     private var lastShownAtMs = 0L
+    /** key -> postTime of the last pop-up shown, so the same event delivered twice shows once. */
+    private val shownPostTimes = LinkedHashMap<String, Long>()
 
     /** (Re)arms the auto-dismiss: a touch on the pop-up extends it instead of cancelling it for good. */
     private fun scheduleDismiss(ms: Long) {
@@ -272,8 +277,14 @@ class HeadsUpOverlay(
     fun show(notification: ShadeNotification, autoDismissMs: Long = 4_500L) {
         handler.post {
             if (!active) return@post
+            // Checked again here: the shade may have opened while this show was queued.
+            if (shadeOpen()) return@post
             val nowMs = android.os.SystemClock.uptimeMillis()
             if (notification.key == lastShownKey && nowMs - lastShownAtMs < 1_200L) return@post
+            // The same notification event can arrive from two collectors; show it once.
+            if (shownPostTimes[notification.key] == notification.postTime) return@post
+            shownPostTimes[notification.key] = notification.postTime
+            if (shownPostTimes.size > 64) shownPostTimes.remove(shownPostTimes.keys.first())
             lastShownKey = notification.key
             lastShownAtMs = nowMs
             dismissCurrent()
@@ -565,6 +576,11 @@ class HeadsUpOverlay(
     private fun popupTopGap(): androidx.compose.ui.unit.Dp {
         val ctx = LocalContext.current
         return remember(ctx) { (com.supershade.plus.PlusSettings.zoneExtraDp(ctx) + 4).dp }
+    }
+
+    /** Removes any pop-up now (shade opened, screen off). Safe from any thread. */
+    fun dismissAll() {
+        handler.post { dismissCurrent() }
     }
 
     private fun dismissCurrent() {

@@ -139,6 +139,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             .onEach { touchable -> setCaptureTouchable(touchable) }
             .launchIn(scope)
 
+        headsUpOverlay.shadeOpen = { shadeViewModel.state.value.isOpen }
         // Show peek cards for incoming notifications when shade is closed.
         notificationRepo.newNotifications
             .onEach { notification ->
@@ -644,6 +645,12 @@ class SuperShadeAccessibilityService : AccessibilityService() {
      * pull stuck in Dragging would park the shade just above the screen, open but invisible.
      */
     private fun openSuperShade(expandQs: Boolean = false, fromPull: Boolean = false) {
+        // App overlays draw under the lock screen: an open here would leave an invisible shade
+        // that still counts as open (and keeps pop-ups away) after the next unlock.
+        if (getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
+            shadeViewModel.pullConsumed()
+            return
+        }
         if (!fromPull) shadeViewModel.pullConsumed()
         // Collapse native system panel via Shizuku without injecting synthetic BACK keycodes
         scope.launch {
@@ -653,6 +660,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         val intent = Intent(this, ShadeService::class.java).apply {
             action = ShadeService.ACTION_OPEN_SHADE
             putExtra(ShadeService.EXTRA_EXPAND_QS, expandQs)
+            putExtra(ShadeService.EXTRA_FROM_PULL, fromPull)
         }
         try {
             startForegroundService(intent)

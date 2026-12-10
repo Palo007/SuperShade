@@ -204,6 +204,8 @@ class NotificationRepository(
         return list.sortedWith(
             compareByDescending<ShadeNotification> { it.key in pinned }
                 .thenByDescending { sortTimes[it.key] ?: it.postTime }
+                // Equal times keep a fixed order, so a burst doesn't swap rows on every update.
+                .thenBy { it.key }
         )
     }
 
