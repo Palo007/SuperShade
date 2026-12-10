@@ -324,6 +324,13 @@ class ShadeViewModel(
         }
     }
 
+    /**
+     * Plus: closes SuperShade and opens the system's own Control Center (HyperOS). False if that
+     * can't be done (no accessibility service or Shizuku); the caller then stays in SuperShade.
+     */
+    fun openSystemControlCenter(): Boolean =
+        com.supershade.service.SuperShadeAccessibilityService.instance?.openSystemControlCenter() == true
+
     fun setActivePanel(panel: ShadePanel) {
         _state.update {
             it.copy(

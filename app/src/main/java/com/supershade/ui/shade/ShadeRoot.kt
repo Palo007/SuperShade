@@ -299,8 +299,45 @@ fun ShadeRoot(
         }
     }
 
+    // Plus (HyperOS): a finger swipe from the notifications to the quick settings page opens the
+    // system's own Control Center instead. Buttons that switch pages still show SuperShade's page.
+    val pageSwipeToSystemCc = remember {
+        com.supershade.plus.PlusSettings.isHyperOs &&
+            com.supershade.plus.PlusSettings.pageSwipeOpensControlCenter(context)
+    }
+    // The page a finger drag on the pager started from; -1 when no drag is under way.
+    var pageDragFrom by remember { mutableStateOf(-1) }
+    if (pageSwipeToSystemCc) {
+        LaunchedEffect(pagerState) {
+            launch {
+                pagerState.interactionSource.interactions.collect { interaction ->
+                    if (interaction is androidx.compose.foundation.interaction.DragInteraction.Start) {
+                        pageDragFrom = pagerState.currentPage
+                    }
+                }
+            }
+            androidx.compose.runtime.snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
+                // Between the drag and its fling the pager can briefly stop, off a page: wait for it to settle.
+                if (scrolling || pagerState.currentPageOffsetFraction != 0f) return@collect
+                val from = pageDragFrom
+                pageDragFrom = -1
+                if (from == 0 && pagerState.currentPage == 1) {
+                    if (viewModel.openSystemControlCenter()) {
+                        haptics.sheetDetent()
+                        pagerState.scrollToPage(0)
+                    } else if (viewModel.state.value.activePanel != ShadePanel.QUICK_SETTINGS) {
+                        haptics.sheetDetent()
+                        viewModel.setActivePanel(ShadePanel.QUICK_SETTINGS)
+                    }
+                }
+            }
+        }
+    }
+
     LaunchedEffect(pagerState.currentPage) {
         val targetPanel = if (pagerState.currentPage == 1) ShadePanel.QUICK_SETTINGS else ShadePanel.NOTIFICATIONS
+        // A drag toward Control Center: decided when the page settles (above).
+        if (pageSwipeToSystemCc && pageDragFrom == 0 && targetPanel == ShadePanel.QUICK_SETTINGS) return@LaunchedEffect
         if (state.activePanel != targetPanel) {
             haptics.sheetDetent()
             viewModel.setActivePanel(targetPanel)

@@ -25,6 +25,7 @@ object PlusSettings {
     const val PANEL_SUPERSHADE_NOTIFICATIONS = "supershade_notifications"
     const val PANEL_SUPERSHADE_QS = "supershade_quick_settings"
     const val PANEL_SYSTEM = "system"
+    const val PAGE_SWIPE_CONTROL_CENTER = "page_swipe_system_control_center"
     const val POPUP_BLUR = "popup_blur_percent"
     const val SWIPE_SENSITIVITY = "swipe_dismiss_sensitivity"
     const val SWIPE_RIGHT_ACTION = "swipe_right_action"
@@ -176,6 +177,12 @@ object PlusSettings {
 
     /** The same for HyperOS's Control Center; it stays by default. */
     fun controlCenterAction(context: Context) = panelAction(context, CONTROL_CENTER_ACTION, PANEL_SYSTEM)
+
+    /**
+     * HyperOS: a swipe left from SuperShade's notifications closes SuperShade and opens the
+     * system's own Control Center instead of SuperShade's quick settings page.
+     */
+    fun pageSwipeOpensControlCenter(context: Context) = prefs(context).getBoolean(PAGE_SWIPE_CONTROL_CENTER, false)
 
     private fun panelAction(context: Context, key: String, default: String): String =
         prefs(context).getString(key, default)

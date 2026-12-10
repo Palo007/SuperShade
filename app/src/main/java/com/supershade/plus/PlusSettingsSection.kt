@@ -155,6 +155,17 @@ fun PlusGesturesSection(shizukuConnected: Boolean) {
                 PlusSettings.CONTROL_CENTER_ACTION,
                 PlusSettings.controlCenterAction(context),
             )
+            Divider()
+            var pageSwipeCc by remember { mutableStateOf(PlusSettings.pageSwipeOpensControlCenter(context)) }
+            SwitchRow(
+                "Swipe left from notifications opens Control Center",
+                (if (shizukuConnected) "" else "Needs Shizuku running. ") +
+                    "HyperOS only: swiping the notifications to the left closes SuperShade and opens the system's own Control Center instead of SuperShade's quick settings. SuperShade's own quick settings stay reachable from the panel switcher pill, if it's shown.",
+                pageSwipeCc,
+            ) {
+                pageSwipeCc = it
+                PlusSettings.put(context, PlusSettings.PAGE_SWIPE_CONTROL_CENTER, it)
+            }
         }
         PlusCard("Closing the shade") {
             var scrollClose by remember { mutableIntStateOf(PlusSettings.shadeScrollClose(context)) }

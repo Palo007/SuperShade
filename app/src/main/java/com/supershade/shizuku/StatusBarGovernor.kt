@@ -190,6 +190,8 @@ class StatusBarGovernor(
      */
     fun setHelperDisableFlags(what1: Int, what2: Int): Boolean {
         helperFlags = what1 to what2
+        // Control Center is open on the user's request: the flags apply once it has closed.
+        if (holdingSystemPanel) return true
         return try { commander?.setStatusBarDisabled(what1, what2) == true } catch (e: Exception) { false }
     }
 
@@ -197,6 +199,8 @@ class StatusBarGovernor(
     @Volatile private var helperFlags = 0 to 0
     /** Set during [pressTileViaControlCenter], so periodic re-blocks (StrictBlock) don't cut it short. */
     @Volatile private var pressingControlCenter = false
+    /** Set while Control Center is open by [openSystemControlCenter]; every block waits until [releaseSystemPanel]. */
+    @Volatile private var holdingSystemPanel = false
     private val controlCenterLock = kotlinx.coroutines.sync.Mutex()
 
     /**
@@ -238,6 +242,46 @@ class StatusBarGovernor(
         }
     }
 
+    /**
+     * Opens HyperOS's own Control Center for the user (SuperShade's swipe left). SuperShade's
+     * blocks are lifted and stay lifted, so the panel can be used, until [releaseSystemPanel]
+     * is called once it has closed. Returns false without Shizuku or if it couldn't be opened.
+     */
+    suspend fun openSystemControlCenter(): Boolean = withContext(Dispatchers.IO) {
+        if (!connector.hasPermission()) return@withContext false
+        controlCenterLock.withLock {
+            holdingSystemPanel = true
+            try { commander?.setStatusBarDisabled(0, 0) } catch (_: Exception) {}
+            runShell("cmd", "statusbar", "send-disable-flag", "none")
+            val opened = runShell("cmd", "statusbar", "expand-settings")
+            if (!opened) withContext(kotlinx.coroutines.NonCancellable) { reblockLocked() }
+            opened
+        }
+    }
+
+    /** Control Center opened by [openSystemControlCenter] has closed (or never came): block again. */
+    suspend fun releaseSystemPanel() = withContext(Dispatchers.IO) {
+        if (!holdingSystemPanel) return@withContext
+        controlCenterLock.withLock {
+            if (holdingSystemPanel) withContext(kotlinx.coroutines.NonCancellable) { reblockLocked() }
+        }
+    }
+
+    val isHoldingSystemPanel: Boolean get() = holdingSystemPanel
+
+    /** Whether [openSystemControlCenter] can run (it needs Shizuku's permission, not just the helper). */
+    val canOpenControlCenter: Boolean get() = connector.hasPermission()
+
+    private suspend fun reblockLocked() {
+        holdingSystemPanel = false
+        // The live wishes: SuperShade may have been switched off or the helper flags changed meanwhile.
+        if (shouldDisableExpansion) disableExpansion()
+        val (h1, h2) = helperFlags
+        if (h1 != 0 || h2 != 0) {
+            try { commander?.setStatusBarDisabled(h1, h2) } catch (_: Exception) {}
+        }
+    }
+
     /** Starts the helper's home screen swipe watch; "maxX maxY" of the touchscreen, "" without one, null without the helper. */
     fun startHomeSwipe(listener: IHomeSwipeListener): String? =
         try { commander?.startHomeSwipe(listener) } catch (e: Exception) {
@@ -274,7 +318,7 @@ class StatusBarGovernor(
     suspend fun disableExpansion(): Boolean {
         shouldDisableExpansion = true
         // A Control Center press is under way; it blocks again itself when it's done.
-        if (pressingControlCenter) return true
+        if (pressingControlCenter || holdingSystemPanel) return true
         return runShell("cmd", "statusbar", "send-disable-flag", "statusbar-expansion") ||
             runShell("/system/bin/cmd", "statusbar", "send-disable-flag", "statusbar-expansion") ||
             runShell("sh", "-c", "cmd statusbar send-disable-flag statusbar-expansion")

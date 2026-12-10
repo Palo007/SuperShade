@@ -48,6 +48,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             private set
 
         fun isRunning(): Boolean = instance != null
+        private const val SYSTEM_PANEL_REQUEST_MS = 3000L
     }
 
     private val governor: StatusBarGovernor by inject()
@@ -72,6 +73,9 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     @Volatile private var lastOpenCallMs = 0L
     /** A system panel the user chose to keep (PANEL_SYSTEM) is up; cleared once no panel is found. */
     @Volatile private var userSystemPanel = false
+    /** Until when a system panel that comes up is the Control Center the user swiped to ([openSystemControlCenter]). */
+    @Volatile private var systemPanelRequestedUntilMs = 0L
+    private var systemPanelJob: kotlinx.coroutines.Job? = null
 
     /** Plus: the home screen's swipe down opens SuperShade directly (HyperOS, Shizuku). */
     private val homeSwipe by lazy {
@@ -327,9 +331,18 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 try {
                     val windowList = try { windows } catch (t: Throwable) { null } ?: emptyList()
                     val panel = findSystemPanel(windowList)
+                    val requested = now < systemPanelRequestedUntilMs
                     if (panel == null) {
+                        // Control Center the user swiped to may not be up yet.
+                        if (requested) return
                         userSystemPanel = false
+                        if (governor.isHoldingSystemPanel) scope.launch { governor.releaseSystemPanel() }
                         homeSwipe.systemPanelGone()
+                        return
+                    }
+                    if (requested) {
+                        panelWatchJob?.cancel()
+                        userSystemPanel = true
                         return
                     }
                     // The user is in a system panel they chose (Control Center, or its swipe over
@@ -395,6 +408,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 if (isExactShadeController && !shadeViewModel.state.value.isOpen) {
                     val now = System.currentTimeMillis()
                     if (now - lastShadeOpenTimeMs < 2000L) return
+                    // The Control Center the user swiped to from SuperShade stays.
+                    if (userSystemPanel || governor.isHoldingSystemPanel || now < systemPanelRequestedUntilMs) return
                     lastShadeOpenTimeMs = now
                     android.util.Log.d("SuperShadeA11y", "Intercepted exact shade controller: $cls")
                     redirectSystemShade()
@@ -561,6 +576,9 @@ class SuperShadeAccessibilityService : AccessibilityService() {
                 tries++
                 val stuck = try { findSystemPanel(windows ?: emptyList()) != null } catch (_: Throwable) { false }
                 if (!stuck) continue
+                // Control Center the user swiped to from SuperShade: leave it open.
+                if (userSystemPanel || governor.isHoldingSystemPanel ||
+                    System.currentTimeMillis() < systemPanelRequestedUntilMs) continue
                 android.util.Log.d("SuperShadeA11y", "System panel still up after redirect -> dismissing again (try $tries)")
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                     try { performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE) } catch (_: Exception) {}
@@ -645,6 +663,35 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         userSystemPanel = false
         shadeViewModel.open(expandQs)
         shadeWindowManager.show(expandQs)
+    }
+
+    /**
+     * SuperShade's swipe left from its notifications (Plus setting): close SuperShade and open
+     * HyperOS's own Control Center, with SuperShade's blocks lifted until it closes again.
+     * Returns false (and does nothing) without Shizuku, so the caller can show its own page.
+     */
+    fun openSystemControlCenter(): Boolean {
+        if (!governor.canOpenControlCenter) return false
+        // A second swipe within the window: only the latest request may end it or block again.
+        systemPanelJob?.cancel()
+        systemPanelRequestedUntilMs = System.currentTimeMillis() + SYSTEM_PANEL_REQUEST_MS
+        panelWatchJob?.cancel()
+        shadeViewModel.close()
+        systemPanelJob = scope.launch {
+            val opened = governor.openSystemControlCenter()
+            android.util.Log.d("SuperShadeA11y", "Swipe to the system's Control Center -> opened=$opened")
+            if (opened) {
+                // The shell calls took a while: the window counts from when it was asked to open.
+                systemPanelRequestedUntilMs = System.currentTimeMillis() + SYSTEM_PANEL_REQUEST_MS
+                kotlinx.coroutines.delay(SYSTEM_PANEL_REQUEST_MS)
+            }
+            systemPanelRequestedUntilMs = 0L
+            // Seen up meanwhile (or now): it stays until it closes. Otherwise block again.
+            val up = opened && (userSystemPanel ||
+                try { findSystemPanel(windows ?: emptyList()) != null } catch (_: Throwable) { false })
+            if (up) userSystemPanel = true else governor.releaseSystemPanel()
+        }
+        return true
     }
 
     fun dismissSystemShade(): Boolean {
