@@ -307,6 +307,10 @@ fun ShadeRoot(
     }
     // The page a finger drag on the pager started from; -1 when no drag is under way.
     var pageDragFrom by remember { mutableStateOf(-1) }
+    // Control Center was opened by this drag.
+    var ccHandoff by remember { mutableStateOf(false) }
+    // It couldn't be opened (no Shizuku permission): the drag shows SuperShade's page as usual.
+    var ccUnavailable by remember { mutableStateOf(false) }
     if (pageSwipeToSystemCc) {
         LaunchedEffect(pagerState) {
             launch {
@@ -316,16 +320,32 @@ fun ShadeRoot(
                     }
                 }
             }
+            // Hand over as soon as the finger has clearly started toward the quick settings page,
+            // not once the page has slid in: SuperShade's quick settings never show.
+            launch {
+                androidx.compose.runtime.snapshotFlow {
+                    pageDragFrom == 0 && (pagerState.currentPage == 1 ||
+                        pagerState.currentPageOffsetFraction > CC_SWIPE_START_FRACTION)
+                }.collect { started ->
+                    if (!started || ccHandoff || ccUnavailable) return@collect
+                    if (viewModel.openSystemControlCenter()) {
+                        ccHandoff = true
+                        haptics.sheetDetent()
+                    } else {
+                        ccUnavailable = true
+                    }
+                }
+            }
             androidx.compose.runtime.snapshotFlow { pagerState.isScrollInProgress }.collect { scrolling ->
                 // Between the drag and its fling the pager can briefly stop, off a page: wait for it to settle.
                 if (scrolling || pagerState.currentPageOffsetFraction != 0f) return@collect
                 val from = pageDragFrom
                 pageDragFrom = -1
-                if (from == 0 && pagerState.currentPage == 1) {
-                    if (viewModel.openSystemControlCenter()) {
-                        haptics.sheetDetent()
-                        pagerState.scrollToPage(0)
-                    } else if (viewModel.state.value.activePanel != ShadePanel.QUICK_SETTINGS) {
+                if (ccHandoff) {
+                    ccHandoff = false
+                    if (pagerState.currentPage != 0) pagerState.scrollToPage(0)
+                } else if (from == 0 && pagerState.currentPage == 1) {
+                    if (viewModel.state.value.activePanel != ShadePanel.QUICK_SETTINGS) {
                         haptics.sheetDetent()
                         viewModel.setActivePanel(ShadePanel.QUICK_SETTINGS)
                     }
@@ -337,7 +357,7 @@ fun ShadeRoot(
     LaunchedEffect(pagerState.currentPage) {
         val targetPanel = if (pagerState.currentPage == 1) ShadePanel.QUICK_SETTINGS else ShadePanel.NOTIFICATIONS
         // A drag toward Control Center: decided when the page settles (above).
-        if (pageSwipeToSystemCc && pageDragFrom == 0 && targetPanel == ShadePanel.QUICK_SETTINGS) return@LaunchedEffect
+        if (pageSwipeToSystemCc && (pageDragFrom == 0 || ccHandoff) && targetPanel == ShadePanel.QUICK_SETTINGS) return@LaunchedEffect
         if (state.activePanel != targetPanel) {
             haptics.sheetDetent()
             viewModel.setActivePanel(targetPanel)
@@ -1270,6 +1290,15 @@ fun ShadeRoot(
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .graphicsLayer {
+                                        // Plus: a swipe that goes to Control Center leaves the notifications
+                                        // in place and never shows the quick settings page.
+                                        val toSystemCc = pageSwipeToSystemCc && !ccUnavailable &&
+                                            (pageDragFrom == 0 || ccHandoff)
+                                        if (toSystemCc) {
+                                            if (page == 0) translationX = pageOffset * size.width
+                                            alpha = if (page == 0) 1f else 0f
+                                            return@graphicsLayer
+                                        }
                                         alpha = 1f - kotlin.math.abs(clampedOffset) * 0.20f
                                         scaleX = 1f - kotlin.math.abs(clampedOffset) * 0.025f
                                         scaleY = 1f - kotlin.math.abs(clampedOffset) * 0.025f
@@ -1851,3 +1880,6 @@ private suspend fun settleOpen(
         offset.updateBounds(upperBound = null)
     }
 }
+
+/** Plus: how far (fraction of the page) a swipe left must go before HyperOS's Control Center opens. */
+private const val CC_SWIPE_START_FRACTION = 0.06f
