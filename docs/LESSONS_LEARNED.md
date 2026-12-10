@@ -63,3 +63,55 @@ accessibility service enabled and bound.
 Assuming `onKeyEvent` worked cost three build-and-install rounds: logs, then Toasts, then a
 `dumpsys` probe, before it was clear no keys arrived at all. Next time, check key delivery with
 the `dumpsys` probe first.
+
+## Unlock and notification bursts (2026-12)
+
+Symptom on a Xiaomi phone with HyperOS: after many notifications arrived and the phone was
+unlocked, pop-ups jumped around at the top of the screen, and the shade's bottom edge stopped at
+the notification area instead of opening fully.
+
+### Causes
+
+- **A pull-open sends two open requests.** The swipe strip opens the shade directly *and*
+  starts `ShadeService` with `ACTION_OPEN_SHADE`. The intent arrives later. It used to reset the
+  pull to `Idle`, wiping a quick flick's `Released` state before the shade read it, so the
+  panel stayed where the finger left it. Or it re-opened a shade that the flick had just closed.
+  The intent now carries `EXTRA_FROM_PULL`, and for a pull `onStartCommand` does nothing.
+- **Two collectors feed the pop-ups.** `ShadeService` and the accessibility service both
+  collect `newNotifications` and call `HeadsUpOverlay.show()`. Every notification popped up
+  twice. `show()` now drops a repeat of the same key + post time.
+- **Every arrival swapped the pop-up window.** Each `show()` removed one window and added
+  another. In a burst, the top of the screen flickered. A card now stays at least 700 ms
+  (`BURST_GAP_MS`); later arrivals wait, and only the newest is shown.
+- **The listener reconnects at unlock.** `ListenerGuard` re-binds the listener on screen-on
+  and unlock. The replay treated everything posted meanwhile as new, which meant one pop-up each.
+  A replay now shows one pop-up (the newest). After a real reconnect it drops rows whose
+  notifications are gone. That doesn't happen on the open-time `refresh()`, because it would
+  remove a row the user just brought back with Undo.
+- **Lock screen.** App overlays draw *under* the keyguard. A pull there opened an invisible
+  shade that still counted as open and blocked pop-ups after unlock. The strip now ignores
+  touches while the keyguard is locked, and screen-off closes the shade.
+- **HyperOS delays broadcasts.** A `SCREEN_OFF` can arrive long after the screen came back on.
+  Check `PowerManager.isInteractive` before acting on it.
+
+### Debugging
+
+- The accessibility service's `dump()` prints `pull=` and the last 40 shade events: open,
+  pull release with distance and speed, settle open/close, and who called hide/close. Run it
+  right after a glitch:
+  `adb shell dumpsys activity service com.supershade.debug/com.supershade.service.SuperShadeAccessibilityService`
+- `dumpsys window windows`: SuperShade's two 221 px windows at the top are the swipe strips
+  (`GestureOverlay` + the accessibility strip), not a stuck shade. The open shade is a
+  full-screen `APPLICATION_OVERLAY` plus a status-bar-height blocker. A pop-up is a full-width
+  window about 540 px tall.
+
+### ADB testing limits
+
+- `adb shell input swipe` sends only 1–2 move events on this phone, so the pull speed is always
+  0. Flicks can't be tested over ADB. Test with slow pulls (over 20 % of the screen) and check
+  real flicks by hand. A real flick traced at 5,000–9,000 px/s.
+- Test notifications: `cmd notification post -t <title> <tag> <text>` posts as
+  `com.android.shell`. Android drops fast bursts (rate limit), so post a few per second.
+  `am force-stop com.android.shell` removes them all without touching real notifications.
+- A phone with a lock credential stays locked after `input keyevent KEYCODE_SLEEP`.
+  `wm dismiss-keyguard` can't get past it. Unlock tests need someone at the phone.

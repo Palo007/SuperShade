@@ -37,6 +37,8 @@ CI (GitHub Actions) runs on push to `main`/`develop` and on `v*` tags.
 | `ShadeViewModel` is `single {}` not `viewModel {}` | Shared between `ShadeService` and overlay — using `viewModel {}` would create a separate instance for each. Never change this. |
 | `ShadeWindowManager` creates a fresh `ShadeLifecycleOwner` on each `show()` | Lifecycle can't re-RESUME after DESTROY. Each overlay instance needs its own lifecycle. |
 | Shizuku binder required at runtime | `StatusBarGovernor` needs `Shizuku.newProcess()`. Always guard with `Shizuku.pingBinder()` before any Shizuku call. |
+| A pull-open must not reset the pull | The strip opens the shade and also sends `ACTION_OPEN_SHADE` with `EXTRA_FROM_PULL`. `onStartCommand` must ignore it for a pull, or a quick flick is lost and the shade stops near the status bar. |
+| Pop-ups have two feeders | `ShadeService` and the accessibility service both call `HeadsUpOverlay.show()`. Keep its key + post-time de-dupe and the burst gap. See `docs/LESSONS_LEARNED.md`. |
 
 ## On-device testing
 

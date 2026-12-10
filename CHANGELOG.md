@@ -5,6 +5,88 @@ Releases follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.0.0-alpha01] — Unreleased
+
+SuperShade 2 is the only line in development from here on (branch `supershade-2`).
+The 1.9.x line ends at 1.9.36 and gets no further updates. 2.x version codes start at 200,
+so a 2.x build always installs over 1.x.
+
+### Added
+- **Shade**
+  - The shade follows the finger 1:1 when pulled from the status bar, then settles with the flick.
+  - Close by swiping up anywhere or by scrolling past the end of the list (adjustable sensitivity).
+    The shade fades while closing and has a corner close animation.
+  - Liquid Glass look, ambient glow, privacy chips and an active-apps list.
+  - Choose what replaces the system shade and Control Center. A swipe left from the notifications
+    can open HyperOS Control Center.
+  - A home-screen swipe opens SuperShade without the system shade.
+  - Double-tap Back opens the shade.
+  - Swipe zones, and a strict block that keeps the system shade closed.
+  - One Hand Operation+ gestures can open SuperShade, set per gesture.
+- **Notifications**
+  - Configurable swipe-right and swipe-left actions (mail apps get archive/delete), with an info
+    dialog and settings search.
+  - Notifications, pins and history survive a restart (Vault).
+  - Longer message preview and adjustable text size, also in pop-ups.
+  - Dismissing a persistent notification also hides it from the system.
+- **Pop-ups**: styles, opacity, blur strength, pin, Genie animation, sensitivity and buzz.
+- **Media**
+  - The player's extra buttons on the media cards.
+  - Media output panel inside the shade.
+  - Hide the media card until the player plays again.
+  - New-track pop-up as a clear setting, off by default.
+- **Quick settings**: vertical sliders, tile cascade and a minimal volume slider. Screen recording
+  tile through Shizuku.
+- **Plus settings page**, with Plus options shown inside each settings category.
+- **Shizuku**
+  - Grant every permission at once.
+  - A warning when a setting needs Shizuku but it isn't running.
+  - Long-press the volume keys to skip tracks, also with the screen off.
+- **Settings** are a hub of pages with search instead of one long scroll.
+- **Haptics**: strength setting and fuller coverage.
+- **Clock** follows the system 12/24-hour setting (#9).
+- **Diagnostics**: the accessibility service's `dumpsys` output lists the last 40 shade events
+  (open, close, pull release, settle) and the current pull state.
+
+### Fixed
+- **Unlock and notification bursts**
+  - The shade no longer stops at the notification area after a quick flick: the open request a
+    pull sends no longer resets or re-opens the pull.
+  - Pop-ups no longer jump at the top: each notification shows once, and during a burst a card
+    stays at least 0.7 s before the newest one replaces it.
+  - At unlock, a listener reconnect shows one pop-up (the newest) instead of one per notification,
+    and drops rows for notifications removed meanwhile.
+  - No pop-ups over the open shade. The shade can't open invisibly on the lock screen, and
+    closes when the screen turns off.
+- **Tiles**: tiles that did nothing on HyperOS now act (exact routing table, checked after every
+  tap). Select to Speak and other accessibility tiles start from the shade. Battery saver tile works.
+- **Notifications**
+  - They open, and their actions work, on Android 14+ (#8).
+  - Removal reasons are kept and dismiss failures are logged (#5).
+  - Dismissing one item of a group no longer clears the whole group.
+  - The archive swipe no longer cancels the notification under the app.
+  - The listener stays bound on HyperOS.
+  - The header row stays on one line at large display zoom, and the post time stays readable.
+- **Shade**
+  - Holding a pull still no longer ends it.
+  - Drag-to-close no longer springs back or redraws.
+  - Shortcut and One Hand Operation+ opens no longer show an empty shade.
+  - The shade closes on Home/Recents and leaves user-opened system panels alone.
+  - A system panel left stuck after a redirect is dismissed.
+  - The home-screen swipe block no longer stays off after an unlock.
+  - The placeholder weather chip is gone.
+- **Pop-ups**: they can always be dismissed and leave the screen usable. None while SuperShade
+  is off, and no "now playing" pop-up while the player is on screen.
+- **Wi-Fi** shows the real network name instead of "Connected".
+- **Shizuku**: old helper processes exit instead of piling up.
+
+### Build
+- AGP 9.5.3, Gradle 9.9.3, Kotlin 2.4.21, compileSdk 37, Compose BOM 2026.12.00, build tools 36.0.0.
+- Stock Shizuku API, so Shizuku forks also send a binder.
+- No compiler warnings.
+
+---
+
 ## [1.9.36] — 2026-10-06
 
 ### Added & Enhanced (One UI 9, Pixel Expressive, Nothing OS 3.0 & Cyberpunk HUD Theme Polish)
