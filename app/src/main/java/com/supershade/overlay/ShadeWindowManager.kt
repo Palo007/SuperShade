@@ -216,11 +216,13 @@ class ShadeWindowManager(
             if (wasClosing) {
                 rampBlur(blurTarget, 220L)
                 attachStatusBarBlocker()
+                // Only a re-open needs the system panel pushed away again. A repeat show() of an
+                // open shade must not start another Shizuku process.
+                scope.launch { governor?.collapse() }
             }
             if (!viewModel.state.value.isOpen) {
                 viewModel.open(expandQs = expandQs)
             }
-            scope.launch { governor?.collapse() }
             return
         }
 

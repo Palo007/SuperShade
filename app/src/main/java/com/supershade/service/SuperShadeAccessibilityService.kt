@@ -103,6 +103,26 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     }
     private val backHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private val backRefresh = Runnable { backDoubleTap.refresh() }
+    // Telling the home screen from the window list costs one binder call per app window. The first
+    // window event is checked at once (a swipe right after Home must find the block in place); the
+    // rest of a burst (our own pop-up coming and going, a launcher animation) once, 150 ms later.
+    private var homeRefreshPending = false
+    private var lastHomeCheckAt = 0L
+    private val homeRefresh = Runnable {
+        homeRefreshPending = false
+        lastHomeCheckAt = android.os.SystemClock.uptimeMillis()
+        if (isSuperShadeActive) appInFront()?.let { homeSwipe.setHomeInFront(it in homePackages()) }
+    }
+    private fun scheduleHomeRefresh() {
+        if (homeRefreshPending) return
+        val since = android.os.SystemClock.uptimeMillis() - lastHomeCheckAt
+        if (since >= 150L) {
+            homeRefresh.run()
+        } else {
+            homeRefreshPending = true
+            backHandler.postDelayed(homeRefresh, 150L - since)
+        }
+    }
     /** Plus: re-place the Back overlay once the windows settle (nav bar shown, hidden, rotated). */
     private fun scheduleBackRefresh() {
         backHandler.removeCallbacks(backRefresh)
@@ -331,7 +351,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED -> {
                 scheduleBackRefresh()
                 // Plus: HyperOS's launcher sends no window-state event, so tell the home screen from the window list.
-                appInFront()?.let { homeSwipe.setHomeInFront(it in homePackages()) }
+                scheduleHomeRefresh()
                 homeSwipe.windowsChanged()
                 if (shadeViewModel.state.value.isOpen) return
                 // Debounce: don't re-trigger if we just opened within 2 s
@@ -779,6 +799,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
     override fun onUnbind(intent: Intent?): Boolean {
         volumeSkip.accessibilityConnected = false
         backHandler.removeCallbacks(backRefresh)
+        backHandler.removeCallbacks(homeRefresh)
+        homeRefreshPending = false
         backDoubleTap.detach()
         return super.onUnbind(intent)
     }
@@ -787,6 +809,8 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         super.onDestroy()
         volumeSkip.accessibilityConnected = false
         backHandler.removeCallbacks(backRefresh)
+        backHandler.removeCallbacks(homeRefresh)
+        homeRefreshPending = false
         backDoubleTap.detach()
         homeKeyReceiver?.let { try { unregisterReceiver(it) } catch (_: Exception) {} }
         homeKeyReceiver = null

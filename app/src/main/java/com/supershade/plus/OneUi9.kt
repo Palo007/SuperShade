@@ -474,6 +474,19 @@ fun rememberActiveApps(
             state.apps = emptyList()
             return@LaunchedEffect
         }
+        // First pass at once, without the system query: what the notifications say, plus the list
+        // saved last time (kept across restarts). The strip under the header then appears while
+        // the shade is still opening; after a restart it used to pop in ~1 s later and push the
+        // whole list down.
+        val prefs = context.getSharedPreferences("plus_active_apps", Context.MODE_PRIVATE)
+        if (state.apps.isEmpty()) {
+            val seed = LinkedHashSet<String>(foregroundPackages())
+            seed.addAll(prefs.getString("last", null)?.split(',')?.filter { it.isNotBlank() }.orEmpty())
+            if (seed.isNotEmpty()) {
+                val first = withContext(Dispatchers.Default) { ActiveApps.describe(state, context, seed) }
+                if (state.apps.isEmpty()) state.apps = first
+            }
+        }
         // The system query (through Shizuku) waits until the opening pull has settled.
         delay(500L)
         var round = 0
@@ -488,7 +501,10 @@ fun rememberActiveApps(
             packages.addAll(fromSystem)
             val described = withContext(Dispatchers.Default) { ActiveApps.describe(state, context, packages) }
             // Replace the list only when it changed, so nothing animates for no reason.
-            if (described.map { it.packageName } != state.apps.map { it.packageName }) state.apps = described
+            if (described.map { it.packageName } != state.apps.map { it.packageName }) {
+                state.apps = described
+                prefs.edit().putString("last", described.joinToString(",") { it.packageName }).apply()
+            }
             lastActiveApps = state.apps
             round++
             delay(3000L)

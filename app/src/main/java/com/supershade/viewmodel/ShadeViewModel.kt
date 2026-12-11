@@ -82,7 +82,6 @@ class ShadeViewModel(
     }
     fun traceDump(): List<String> = synchronized(traceLog) { traceLog.toList() }
 
-    private var positionTickerJob: Job? = null
     private var brightnessJob: Job? = null
 
     init {
@@ -194,8 +193,9 @@ class ShadeViewModel(
             }
         }
         .onEach { media ->
+            // The cards tick the position themselves (rememberLivePosition): a tick here
+            // redrew the whole shade every second while music played.
             _state.update { it.copy(media = media) }
-            updatePositionTicker(media)
         }
         .launchIn(viewModelScope)
 
@@ -293,28 +293,6 @@ class ShadeViewModel(
             .launchIn(viewModelScope)
     }
 
-    private fun updatePositionTicker(media: MediaState?) {
-        if (media == null || !media.isPlaying || media.duration <= 0 || !_state.value.isOpen) {
-            positionTickerJob?.cancel()
-            positionTickerJob = null
-            return
-        }
-        // Always cancel and restart to re-seed position from the latest MediaState
-        positionTickerJob?.cancel()
-        positionTickerJob = viewModelScope.launch {
-            while (isActive) {
-                delay(1000L)
-                if (!_state.value.isOpen) break
-                _state.update { s ->
-                    val current = s.media ?: return@update s
-                    if (!current.isPlaying) return@update s
-                    val newPos = (current.position + 1000L).coerceAtMost(current.duration)
-                    s.copy(media = current.copy(position = newPos))
-                }
-            }
-        }
-    }
-
     fun open(expandQs: Boolean = false) {
         if (!_state.value.isOpen) trace("open qs=$expandQs")
         _state.update {
@@ -328,7 +306,6 @@ class ShadeViewModel(
         mediaRepo.refresh()
         tileRepo.reload()
         notificationRepo.refresh()
-        updatePositionTicker(_state.value.media)
     }
 
     fun setQsExpanded(expanded: Boolean) {
@@ -359,8 +336,6 @@ class ShadeViewModel(
     fun close() {
         if (_state.value.isOpen) trace("close <- ${Throwable().stackTrace.getOrNull(1)?.let { it.fileName + ":" + it.lineNumber }}")
         _state.update { it.copy(isOpen = false, isQsExpanded = false) }
-        positionTickerJob?.cancel()
-        positionTickerJob = null
         brightnessJob?.cancel()
         brightnessJob = null
     }
@@ -1030,7 +1005,6 @@ class ShadeViewModel(
 
     override fun onCleared() {
         super.onCleared()
-        positionTickerJob?.cancel()
         mediaRepo.dispose()
     }
 
