@@ -115,3 +115,30 @@ the notification area instead of opening fully.
   `am force-stop com.android.shell` removes them all without touching real notifications.
 - A phone with a lock credential stays locked after `input keyevent KEYCODE_SLEEP`.
   `wm dismiss-keyguard` can't get past it. Unlock tests need someone at the phone.
+
+## Pop-up flicker on a single notification (2026-12)
+
+Symptom: one notification arriving made the top of the screen blink.
+
+### Causes
+
+- **The old pop-up vanished before the new one existed.** `show()` removed the old window in one
+  frame, then built a new `ComposeView`. Its first frame took about 140 ms, so the top of the
+  screen was empty in between. The old card now fades out under the new card's slide-in
+  (`fadeOutCurrent(underNew = true)`), and a timed-out card fades instead of vanishing.
+- **The theme arrived a frame late.** Theme and dark mode were read with `produceState`, which
+  starts from the default (OneUI). DataStore answered after the first frame, the theme wrapper
+  changed, and the whole card was rebuilt, so the slide-in played twice. They are now cached in
+  fields, as the popup style already was.
+- **The window started at 0 px.** `AnimatedVisibility(visible = false → true)` measures nothing in
+  the first layout. A `MutableTransitionState` with the target already set gives the window its
+  real height from the start. The header has a minimum height, so a late avatar doesn't resize it.
+- **Identical re-posts re-rendered the feed.** `Icon`, `Bitmap` and `RemoteInput` compare by
+  identity, so every re-post (Android re-posts a whole app's notifications when it auto-groups
+  them) looked like a change. `sameDisplayAs` skips a re-post that looks the same.
+
+### Testing it
+
+`adb shell screenrecord` records at ~120 fps and drops still frames. Use ffmpeg `showinfo` for
+timestamps, `crop` + `signalstats` for per-frame brightness of the top area (a one-frame step is a
+window vanishing), and `tile` for a contact sheet of the frames around it.

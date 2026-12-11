@@ -31,6 +31,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -197,12 +198,16 @@ class HeadsUpOverlay(
     private fun scheduleDismiss(ms: Long) {
         val token = Any()
         currentDismissToken = token
-        handler.postDelayed({ if (currentDismissToken === token) dismissCurrent() }, ms)
+        handler.postDelayed({ if (currentDismissToken === token) fadeOutCurrent() }, ms)
     }
 
     // Cached so the first frame of a popup already has the right look (no flash of the default).
     @Volatile private var popupStyle = PopupStyle.MATCH_THEME
     @Volatile private var popupOpacity = 0.9f
+    // Theme and dark mode too: read through produceState they arrive a frame late, so the card
+    // first drew in the default theme and then rebuilt itself (the slide-in played twice).
+    @Volatile private var popupTheme: ShadeTheme = ShadeTheme.OneUI
+    @Volatile private var popupDarkMode = DarkThemeMode.SYSTEM
     // Text size and preview length from Settings → Notifications (cached for the same reason).
     @Volatile private var popupFontScale = 1f
     @Volatile private var popupBodyLines = 3
@@ -218,6 +223,8 @@ class HeadsUpOverlay(
         settings?.let { s ->
             s.popupStyle.onEach { popupStyle = it }.launchIn(prefsScope)
             s.popupOpacity.onEach { popupOpacity = it }.launchIn(prefsScope)
+            s.theme.onEach { popupTheme = it }.launchIn(prefsScope)
+            s.darkThemeMode.onEach { popupDarkMode = it }.launchIn(prefsScope)
             s.fontScale.onEach { popupFontScale = it }.launchIn(prefsScope)
             s.bodyLines.onEach { popupBodyLines = it }.launchIn(prefsScope)
             s.isActive.onEach { on ->
@@ -308,7 +315,7 @@ class HeadsUpOverlay(
             if (shownPostTimes.size > 64) shownPostTimes.remove(shownPostTimes.keys.first())
             lastShownKey = notification.key
             lastShownAtMs = nowMs
-            dismissCurrent()
+            fadeOutCurrent(underNew = true)
             val style = popupStyle
             // With no blur behind it a see-through card is hard to read over the app, so it stays
             // nearly opaque; the opacity setting applies in full only with the glass blur on.
@@ -317,6 +324,8 @@ class HeadsUpOverlay(
             applyPopupWindowStyle(style)
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
+            val initialTheme = popupTheme
+            val initialDark = popupDarkMode
 
             lateinit var view: ComposeView
             view = ComposeView(context).apply {
@@ -324,10 +333,10 @@ class HeadsUpOverlay(
                 setViewTreeViewModelStoreOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
                 setContent {
-                    val activeTheme by produceState<ShadeTheme>(ShadeTheme.OneUI) {
+                    val activeTheme by produceState<ShadeTheme>(initialTheme) {
                         settings?.theme?.collect { value = it }
                     }
-                    val activeDarkMode by produceState(DarkThemeMode.SYSTEM) {
+                    val activeDarkMode by produceState(initialDark) {
                         settings?.darkThemeMode?.collect { value = it }
                     }
 
@@ -440,7 +449,7 @@ class HeadsUpOverlay(
             currentDismissToken = token
             handler.postDelayed({
                 if (currentDismissToken === token) {
-                    dismissCurrent()
+                    fadeOutCurrent()
                     // Plus: a pinned media pop-up comes back once the notification's has gone.
                     if (mediaPinned) lastMedia?.let { reshow -> handler.postDelayed({ if (mediaPinned && currentView == null) reshow() }, 300L) }
                 }
@@ -461,12 +470,14 @@ class HeadsUpOverlay(
     ) {
         handler.post {
             if (!active) return@post
-            dismissCurrent()
+            fadeOutCurrent(underNew = true)
             applyPopupWindowStyle(popupStyle)
             mediaPopupShowing = true
             lastMedia = { showMedia(mediaFlow?.value ?: media, onPlayPause, onSkipNext, onSkipPrevious, autoDismissMs, mediaFlow) }
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
+            val initialTheme = popupTheme
+            val initialDark = popupDarkMode
 
             lateinit var view: ComposeView
             view = ComposeView(context).apply {
@@ -474,10 +485,10 @@ class HeadsUpOverlay(
                 setViewTreeViewModelStoreOwner(owner)
                 setViewTreeSavedStateRegistryOwner(owner)
                 setContent {
-                    val activeTheme by produceState<ShadeTheme>(ShadeTheme.OneUI) {
+                    val activeTheme by produceState<ShadeTheme>(initialTheme) {
                         settings?.theme?.collect { value = it }
                     }
-                    val activeDarkMode by produceState(DarkThemeMode.SYSTEM) {
+                    val activeDarkMode by produceState(initialDark) {
                         settings?.darkThemeMode?.collect { value = it }
                     }
 
@@ -535,7 +546,7 @@ class HeadsUpOverlay(
                                         // Let go: it leaves a few seconds later, as an unpinned one does.
                                         val t = Any()
                                         currentDismissToken = t
-                                        handler.postDelayed({ if (currentDismissToken === t) dismissCurrent() }, 3_000L)
+                                        handler.postDelayed({ if (currentDismissToken === t) fadeOutCurrent() }, 3_000L)
                                     }
                                 },
                                 onHide = {
@@ -568,7 +579,7 @@ class HeadsUpOverlay(
                 val token = Any()
                 currentDismissToken = token
                 handler.postDelayed({
-                    if (currentDismissToken === token) dismissCurrent()
+                    if (currentDismissToken === token) fadeOutCurrent()
                 }, autoDismissMs)
             }
         }
@@ -611,6 +622,37 @@ class HeadsUpOverlay(
             if (mediaPopupShowing && mediaPinned) return@post
             dismissCurrent()
         }
+    }
+
+    /**
+     * Takes the pop-up on screen away with a short fade instead of removing its window in one frame.
+     * With [underNew] a new card is about to be added: the old one stays visible under the new
+     * card's slide-in and fades as it lands (a cross-fade). Removing it first left the top of the screen empty for
+     * the ~140 ms the new window needs for its first frame, which read as a flicker.
+     * Its window stays in [liveViews] until the fade ends, so [dismissCurrent] still sweeps it.
+     */
+    private fun fadeOutCurrent(underNew: Boolean = false) {
+        val old = currentView ?: return dismissCurrent()
+        val owner = currentLifecycleOwner
+        currentDismissToken = null
+        currentView = null
+        currentLifecycleOwner = null
+        mediaPopupShowing = false
+        if (!underNew) _showing.value = false
+        old.animate().cancel()
+        old.animate()
+            .alpha(0f)
+            .setStartDelay(if (underNew) 40L else 0L)
+            .setDuration(if (underNew) 160L else 180L)
+            .withEndAction {
+                if (old.isAttachedToWindow) {
+                    try { wm.removeViewImmediate(old) } catch (_: Exception) {}
+                }
+                liveViews.removeAll { it.first === old }
+                owner?.destroy()
+                if (currentView == null && liveViews.isEmpty()) _showing.value = false
+            }
+            .start()
     }
 
     private fun dismissCurrent() {
@@ -692,12 +734,12 @@ class HeadsUpOverlay(
             }
         }
 
-        var visible by remember { mutableStateOf(false) }
+        // Starts at "shown" so the first layout already has the card's real height.
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
         var isSettingsMode by remember { mutableStateOf(false) }
         var replyingAction by remember { mutableStateOf<NotificationAction?>(null) }
         var replyText by remember { mutableStateOf("") }
 
-        LaunchedEffect(Unit) { visible = true }
 
         val offsetX = remember { Animatable(0f) }
         val offsetY = remember { Animatable(0f) }
@@ -708,7 +750,7 @@ class HeadsUpOverlay(
         // Plus: out from behind the camera (Genie), else SS2's own slide-in.
         val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
-            visible = visible,
+            visibleState = visibleState,
             // The window wraps its content but Compose doesn't re-lay it out when the card grows
             // after its first frame (it was cut off at the bottom): tell it to.
             modifier = (if (genie) Modifier.genieReveal() else Modifier)
@@ -1008,7 +1050,7 @@ class HeadsUpOverlay(
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).heightIn(min = 28.dp),
                             ) {
                                 val headerIconShape = when (theme) {
                                     is ShadeTheme.Cyberpunk -> ChamferedCornerShape(4.dp)
@@ -1216,8 +1258,7 @@ class HeadsUpOverlay(
         val scope = rememberCoroutineScope()
         val theme = LocalShadeTheme.current
 
-        var visible by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { visible = true }
+        val visibleState = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
 
         val offsetY = remember { Animatable(0f) }
         val offsetX = remember { Animatable(0f) }
@@ -1227,7 +1268,7 @@ class HeadsUpOverlay(
         // Plus: out from behind the camera (Genie), else SS2's own slide-in.
         val genie = remember(ctx) { com.supershade.plus.PlusSettings.popupAnimation(ctx) }
         AnimatedVisibility(
-            visible = visible,
+            visibleState = visibleState,
             // The window wraps its content but Compose doesn't re-lay it out when the card grows
             // after its first frame (it was cut off at the bottom): tell it to.
             modifier = (if (genie) Modifier.genieReveal() else Modifier)

@@ -978,6 +978,9 @@ fun TogetherNotificationFeed(
                     FeedSectionHeader(section = section, theme = shadeTheme)
                 }
                 section.groups.forEach { group ->
+                  // Keyed: a card arriving at the top must not shift every other card's state
+                  // (icon, expanded) into its neighbour's slot.
+                  androidx.compose.runtime.key(group.packageName, group.groupKey) {
                     if (group.isStacked) {
                         GroupedNotificationCard(
                             group = group,
@@ -1005,6 +1008,7 @@ fun TogetherNotificationFeed(
                             onReply = onReply,
                         )
                     }
+                  }
                 }
             }
 

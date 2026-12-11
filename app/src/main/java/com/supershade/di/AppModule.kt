@@ -33,7 +33,7 @@ val appModule = module {
     single { com.supershade.domain.notification.vault.NotificationVault(androidContext()) }
     // The Vault loads before any notification is handled, so a replay after a restart can't
     // race the restore. It's one small SQLite read.
-    single { NotificationRepository(get(), get()).also { it.restoreFromVault() } }
+    single { NotificationRepository(get(), get(), androidContext()).also { it.restoreFromVault() } }
     single { com.supershade.domain.system.SystemStatusRepository(androidContext()) }
     single { com.supershade.domain.audio.AudioRepository(androidContext()) }
     single { TileRepository(androidContext(), get(), get()) }

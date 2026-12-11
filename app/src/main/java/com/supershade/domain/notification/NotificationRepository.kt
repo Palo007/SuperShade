@@ -39,6 +39,8 @@ data class SnoozeRecord(
 class NotificationRepository(
     val adaptiveLoop: AdaptivePriorityLoop? = null,
     private val vault: com.supershade.domain.notification.vault.NotificationVault? = null,
+    /** Only to compare bitmap icons of a re-post (see [sameDisplayAs]). */
+    private val context: android.content.Context? = null,
 ) {
 
     companion object {
@@ -454,6 +456,11 @@ class NotificationRepository(
         if (moveUp) sortTimes[shade.key] = shade.postTime
         else if (!sortTimes.containsKey(shade.key)) sortTimes[shade.key] = existing?.postTime ?: shade.postTime
 
+        // A re-post that changes nothing on screen (Android re-posts a whole app's notifications
+        // when it auto-groups them): Icon, Bitmap and RemoteInput compare by identity, so each
+        // copy looked "changed", re-rendered the feed and reloaded every avatar. Skip it.
+        if (!moveUp && existing != null && existing.sameDisplayAs(shade, context)) return
+
         if (shade.isVaultable()) vault?.save(shade, pinned = shade.key in _pinnedKeys.value)
 
         _notifications.update { current ->
@@ -702,4 +709,49 @@ class NotificationRepository(
     fun clearDismissedHistory() {
         _dismissedHistory.value = emptyList()
     }
+}
+
+/**
+ * Whether [other] looks the same on screen. Pictures and icons are compared by content (an app
+ * may re-post with the real avatar in place of a placeholder); anything not cheap to compare
+ * counts as changed.
+ */
+private fun ShadeNotification.sameDisplayAs(other: ShadeNotification, ctx: android.content.Context?): Boolean =
+    key == other.key && title == other.title && text == other.text && subText == other.subText &&
+        category == other.category && isGroupSummary == other.isGroupSummary && groupKey == other.groupKey &&
+        postTime == other.postTime && isClearable == other.isClearable && isOngoing == other.isOngoing &&
+        progress == other.progress && progressMax == other.progressMax &&
+        isProgressIndeterminate == other.isProgressIndeterminate && isConversation == other.isConversation &&
+        conversationTitle == other.conversationTitle && otpCode == other.otpCode && isVipAlert == other.isVipAlert &&
+        isRestored == other.isRestored && isEmail == other.isEmail && channelId == other.channelId &&
+        contentIntent == other.contentIntent &&
+        sameIcon(largeIcon, other.largeIcon, ctx) && sameIcon(smallIcon, other.smallIcon, ctx) &&
+        (picture === other.picture || (picture != null && other.picture != null && picture.sameAs(other.picture))) &&
+        actions.size == other.actions.size &&
+        actions.indices.all { i ->
+            actions[i].label == other.actions[i].label &&
+                actions[i].semanticAction == other.actions[i].semanticAction &&
+                actions[i].pendingIntent == other.actions[i].pendingIntent &&
+                (actions[i].replyInput == null) == (other.actions[i].replyInput == null)
+        }
+
+private fun sameIcon(a: android.graphics.drawable.Icon?, b: android.graphics.drawable.Icon?, ctx: android.content.Context?): Boolean {
+    if (a === b) return true
+    if (a == null || b == null || a.type != b.type) return false
+    return try {
+        when (a.type) {
+            android.graphics.drawable.Icon.TYPE_RESOURCE ->
+                a.resId == b.resId && a.resPackage == b.resPackage
+            android.graphics.drawable.Icon.TYPE_URI,
+            android.graphics.drawable.Icon.TYPE_URI_ADAPTIVE_BITMAP -> a.uri == b.uri
+            // A bitmap icon only wraps its bitmap here (no decoding).
+            android.graphics.drawable.Icon.TYPE_BITMAP -> {
+                val c = ctx ?: return false
+                val ba = (a.loadDrawable(c) as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                val bb = (b.loadDrawable(c) as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                ba != null && bb != null && ba.sameAs(bb)
+            }
+            else -> false
+        }
+    } catch (_: Exception) { false }
 }

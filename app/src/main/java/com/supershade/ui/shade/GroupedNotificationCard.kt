@@ -835,6 +835,7 @@ fun GroupedNotificationCard(
                             }
 
                             channelNotifs.forEachIndexed { index, notification ->
+                              androidx.compose.runtime.key(notification.key) {
                                 NotificationCard(
                                     notification = notification,
                                     onDismiss = { onDismiss(notification.key) },
@@ -859,6 +860,7 @@ fun GroupedNotificationCard(
                                         },
                                     )
                                 }
+                              }
                             }
                         }
                         Spacer(Modifier.height(4.dp))
