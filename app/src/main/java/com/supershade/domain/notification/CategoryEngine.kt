@@ -148,13 +148,15 @@ class CategoryEngine {
         return ShadeCategory.System
     }
 
-    private fun isCallsApp(pkg: String) = pkg in setOf(
+    private val CALLS_PACKAGES = setOf(
         "com.google.android.dialer", "com.samsung.android.dialer",
         "com.android.dialer", "com.truecaller",
         "com.samsung.android.incallui"
     )
 
-    private fun isMessagingApp(pkg: String) = pkg in setOf(
+    private fun isCallsApp(pkg: String) = pkg in CALLS_PACKAGES
+
+    private val MESSAGING_PACKAGES = setOf(
         // WhatsApp
         "com.whatsapp", "com.whatsapp.w4b",
         // Telegram
@@ -179,7 +181,9 @@ class CategoryEngine {
         "io.keybase.famchat", "org.briarproject.briar.android", "network.loki.messenger"
     )
 
-    private fun isSocialApp(pkg: String) = pkg in setOf(
+    private fun isMessagingApp(pkg: String) = pkg in MESSAGING_PACKAGES
+
+    private val SOCIAL_PACKAGES = setOf(
         // Instagram / Facebook / Threads
         "com.instagram.android", "com.facebook.katana", "com.instagram.barcelona",
         // X (Twitter)
@@ -198,7 +202,9 @@ class CategoryEngine {
         "com.github.android", "com.producthunt.android"
     )
 
-    private fun isEmailApp(pkg: String) = pkg in setOf(
+    private fun isSocialApp(pkg: String) = pkg in SOCIAL_PACKAGES
+
+    private val EMAIL_PACKAGES = setOf(
         // Google / Outlook / Samsung / Yahoo
         "com.google.android.gm", "com.microsoft.office.outlook",
         "com.samsung.android.email.provider", "com.yahoo.mobile.client.android.mail",
@@ -211,7 +217,9 @@ class CategoryEngine {
         "com.basecamp.hey", "com.easilydo.mail"
     )
 
-    private fun isProductivityApp(pkg: String) = pkg in setOf(
+    private fun isEmailApp(pkg: String) = pkg in EMAIL_PACKAGES
+
+    private val PRODUCTIVITY_PACKAGES = setOf(
         // Google suite
         "com.google.android.calendar", "com.google.android.keep",
         "com.google.android.apps.tasks", "com.google.android.apps.docs",
@@ -237,7 +245,9 @@ class CategoryEngine {
         "com.samsung.android.app.myfiles"
     )
 
-    private fun isMediaApp(pkg: String) = pkg in setOf(
+    private fun isProductivityApp(pkg: String) = pkg in PRODUCTIVITY_PACKAGES
+
+    private val MEDIA_PACKAGES = setOf(
         // Spotify / Apple Music / Tidal / Deezer
         "com.spotify.music", "com.apple.android.music", "com.tidal.wave", "deezer.android.app",
         // YouTube Music / Google Play Music
@@ -257,6 +267,33 @@ class CategoryEngine {
         "com.iheartradio.android", "com.audible.application"
     )
 
+    private fun isMediaApp(pkg: String) = pkg in MEDIA_PACKAGES
+
+    // The package sets below are built once. They used to be rebuilt on every call, i.e. on every post.
+    private val SAMSUNG_USER_APPS = setOf(
+        "com.samsung.android.app.watchmanager",
+        "com.samsung.android.galaxywearable",
+        "com.samsung.android.app.galaxyfinder",
+        "com.samsung.android.themestore",
+        "com.samsung.android.app.tips",
+        "com.samsung.android.app.updatecenter",
+        "com.samsung.android.kidsinstaller",
+        "com.samsung.android.health",
+        "com.samsung.android.samsungpay",
+        "com.samsung.android.arzone",
+        "com.samsung.android.app.routines",
+        "com.samsung.android.bixby.wakeup",
+        "com.samsung.android.goodlock",
+        "com.samsung.android.honeyboard",
+        "com.samsung.android.game.gamehome",
+    )
+
+    private val NON_SYSTEM_SUBSTRINGS = listOf(
+        "apps.maps", "photos", "keep", "drive", "notes", "chrome",
+        "youtube", "calendar", "tasks", "translate", "lens", "pay",
+        "fit", "home", "news"
+    )
+
     private fun isSystemApp(pkg: String): Boolean {
         // Definitely system
         if (pkg == "android" ||
@@ -270,32 +307,10 @@ class CategoryEngine {
         }
 
         // Samsung consumer-facing apps that should NOT be System
-        val samsungUserApps = setOf(
-            "com.samsung.android.app.watchmanager",
-            "com.samsung.android.galaxywearable",
-            "com.samsung.android.app.galaxyfinder",
-            "com.samsung.android.themestore",
-            "com.samsung.android.app.tips",
-            "com.samsung.android.app.updatecenter",
-            "com.samsung.android.kidsinstaller",
-            "com.samsung.android.health",
-            "com.samsung.android.samsungpay",
-            "com.samsung.android.arzone",
-            "com.samsung.android.app.routines",
-            "com.samsung.android.bixby.wakeup",
-            "com.samsung.android.goodlock",
-            "com.samsung.android.honeyboard",
-            "com.samsung.android.game.gamehome",
-        )
-        if (pkg in samsungUserApps) return false
+        if (pkg in SAMSUNG_USER_APPS) return false
 
         // Preserve clearly non-system Google apps in Apps
-        val nonSystemSubstrings = listOf(
-            "apps.maps", "photos", "keep", "drive", "notes", "chrome",
-            "youtube", "calendar", "tasks", "translate", "lens", "pay",
-            "fit", "home", "news"
-        )
-        if (nonSystemSubstrings.any { pkg.contains(it) }) return false
+        if (NON_SYSTEM_SUBSTRINGS.any { pkg.contains(it) }) return false
 
         return pkg.startsWith("com.android.") ||
             pkg.startsWith("com.samsung.android.") ||

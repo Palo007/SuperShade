@@ -78,6 +78,9 @@ class NotificationRepository(
          */
         const val APP_ACTION_GRACE_MS = 15_000L
 
+        /** How long an app's cancel is held back, in case the app posts the same key again. */
+        private const val APP_CANCEL_HOLD_MS = 400L
+
         /**
          * Returns true if [sbn] is an ongoing notification from a known media/recording app.
          */
@@ -224,9 +227,13 @@ class NotificationRepository(
 
     private fun sortNotifications(list: List<ShadeNotification>): List<ShadeNotification> {
         val pinned = _pinnedKeys.value
+        // sortTimes can change while this runs (the Vault restore works off the main thread).
+        // A comparator that sees a value change mid-sort breaks TimSort's contract and throws,
+        // so sort on a snapshot taken once.
+        val t = list.associate { it.key to (sortTimes[it.key] ?: it.postTime) }
         return list.sortedWith(
             compareByDescending<ShadeNotification> { it.key in pinned }
-                .thenByDescending { sortTimes[it.key] ?: it.postTime }
+                .thenByDescending { t[it.key] ?: it.postTime }
                 // Equal times keep a fixed order, so a burst doesn't swap rows on every update.
                 .thenBy { it.key }
         )
@@ -293,6 +300,7 @@ class NotificationRepository(
             // and the listener then brings the live notification back here.
             wake(key, 1L)
         } else if (record?.shadeNotification != null) {
+            cancelPendingRemoval(key)
             _notifications.update { current ->
                 sortNotifications(listOf(record.shadeNotification) + current.filter { it.key != key })
             }
@@ -335,7 +343,7 @@ class NotificationRepository(
             shadeNotification = shade,
         )
         _snoozedRecords.update { current -> listOf(record) + current.filter { it.key != key } }
-        _notifications.update { current -> current.filter { it.key != key } }
+        mutateList { current -> current.filter { it.key != key } }
         snoozer?.invoke(key, HIDE_PERSISTENT_MS)
     }
 
@@ -381,6 +389,8 @@ class NotificationRepository(
             return
         }
         _dismissedHistory.update { current -> current.filter { it.key != note.key } }
+        // A held-back app cancel must not remove the row the user just restored.
+        cancelPendingRemoval(note.key)
         _notifications.update { current ->
             sortNotifications(listOf(note) + current.filter { it.key != note.key })
         }
@@ -405,6 +415,70 @@ class NotificationRepository(
             .map { it.packageName }
             .distinct()
 
+    /**
+     * State of a batch replay running on the current thread. While it is set, list changes made by
+     * [onNotificationPosted] go to [view] instead of the StateFlow, and [postAll] publishes once at
+     * the end. Thread-local, so a post arriving on another thread meanwhile is not swallowed.
+     */
+    private class Batch(val base: List<ShadeNotification>) {
+        var view: List<ShadeNotification> = base
+        val ops = mutableListOf<(List<ShadeNotification>) -> List<ShadeNotification>>()
+    }
+    private val batch = ThreadLocal<Batch?>()
+
+    private fun currentList(): List<ShadeNotification> = batch.get()?.view ?: _notifications.value
+
+    /** Changes the list: straight into the StateFlow, or into the working copy during a batch. */
+    private fun mutateList(fn: (List<ShadeNotification>) -> List<ShadeNotification>) {
+        val b = batch.get()
+        if (b == null) {
+            _notifications.update(fn)
+        } else {
+            b.view = fn(b.view)
+            b.ops += fn
+        }
+    }
+
+    /**
+     * Applies a whole listener replay with a single list emission instead of one per notification
+     * (each used to re-sort and re-render the shade while it was opening). Every rule of
+     * [onNotificationPosted] still applies to each one.
+     */
+    fun postAll(sbns: List<StatusBarNotification>, replay: Boolean = true) {
+        if (sbns.isEmpty() || batch.get() != null) {
+            sbns.forEach { onNotificationPosted(it, replay) }
+            return
+        }
+        val b = Batch(_notifications.value)
+        batch.set(b)
+        try {
+            sbns.forEach { onNotificationPosted(it, replay) }
+        } finally {
+            batch.remove()
+            if (b.ops.isNotEmpty()) {
+                // If the list changed meanwhile (Vault restore on another thread), redo the same
+                // changes on the newer list instead of overwriting it.
+                if (!_notifications.compareAndSet(b.base, b.view)) {
+                    _notifications.update { cur -> b.ops.fold(cur) { list, op -> op(list) } }
+                }
+            }
+        }
+    }
+
+    /**
+     * Plus: an app cancelling a notification and posting the same key again (a new message) would
+     * animate the row out, log it as dismissed, and then count the post as new (a second pop-up).
+     * An app cancel is therefore held back for a moment; a post for the key inside that window
+     * cancels the removal and is treated as an update.
+     */
+    private val pendingRemoval = java.util.concurrent.ConcurrentHashMap<String, Runnable>()
+
+    private fun cancelPendingRemoval(key: String): Boolean {
+        val r = pendingRemoval.remove(key) ?: return false
+        mainHandler.removeCallbacks(r)
+        return true
+    }
+
     /** New notifications found by a listener replay; only the newest gets a pop-up. */
     private val replayNew = java.util.Collections.synchronizedList(mutableListOf<ShadeNotification>())
 
@@ -412,12 +486,21 @@ class NotificationRepository(
     fun beginReplay() = replayNew.clear()
 
     fun onNotificationPosted(sbn: StatusBarNotification, replay: Boolean = false) {
+        // A post right after an app cancel of the same key: keep the row and update it in place.
+        val hadPending = cancelPendingRemoval(sbn.key)
+        val reachedList = handlePost(sbn, replay)
+        // The post was dropped (blank, snoozed, hidden...): the cancel still stands.
+        if (hadPending && !reachedList) finishRemoval(sbn.key, android.service.notification.NotificationListenerService.REASON_APP_CANCEL)
+    }
+
+    /** Returns true when the post was applied to (or matched) the list, false when it was dropped. */
+    private fun handlePost(sbn: StatusBarNotification, replay: Boolean): Boolean {
         activeSbns[sbn.key] = sbn
         // A swipe pressed this notification's own button: keep the same post hidden while the
         // app acts on it; a new post from the app (an update) shows as usual.
         val awaited = awaitingApp[sbn.key]
         if (awaited != null) {
-            if (awaited == sbn.postTime) return
+            if (awaited == sbn.postTime) return false
             awaitingApp.remove(sbn.key)
         }
 
@@ -428,24 +511,24 @@ class NotificationRepository(
             val category = categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
             val shade = sbn.toShadeNotification(category)
             _voiceRecorderNotification.value = shade
-            return
+            return false
         }
 
         val category = categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
         val shade = sbn.toShadeNotification(category)
 
-        if (shade.title.isBlank() && shade.text.isBlank()) return
+        if (shade.title.isBlank() && shade.text.isBlank()) return false
         // Checked before isSnoozed: Android re-posts some of these several times in a row (one per
         // overlay window), and every post it delivers is showing in the system shade, so each one
         // must be snoozed again, even inside the grace window.
         if (shade.key in keptHidden && snoozer != null) {
             rehide(shade)
-            return
+            return false
         }
-        if (isSnoozed(shade.key)) return
+        if (isSnoozed(shade.key)) return false
 
         // Capture whether this key is genuinely new BEFORE updating the list.
-        val existing = _notifications.value.firstOrNull { it.key == shade.key }
+        val existing = currentList().firstOrNull { it.key == shade.key }
         val isNew = existing == null
 
         // Plus: a notification already in the list is updated where it stands. It moves to the top
@@ -459,15 +542,15 @@ class NotificationRepository(
         // A re-post that changes nothing on screen (Android re-posts a whole app's notifications
         // when it auto-groups them): Icon, Bitmap and RemoteInput compare by identity, so each
         // copy looked "changed", re-rendered the feed and reloaded every avatar. Skip it.
-        if (!moveUp && existing != null && existing.sameDisplayAs(shade, context)) return
+        if (!moveUp && existing != null && existing.sameDisplayAs(shade, context)) return true
 
         if (shade.isVaultable()) vault?.save(shade, pinned = shade.key in _pinnedKeys.value)
 
-        _notifications.update { current ->
+        mutateList { current ->
             if (!moveUp && current.any { it.key == shade.key } &&
                 current.none { it.isRestored && it.sameContentAs(shade) }
             ) {
-                return@update current.map { if (it.key == shade.key) shade else it }
+                return@mutateList current.map { if (it.key == shade.key) shade else it }
             }
             // The live notification replaces its restored copy, matched by key or content
             // (some apps repost after a restart under a new id).
@@ -499,16 +582,41 @@ class NotificationRepository(
             // that came in meanwhile, one after another. Collect them; one pop-up follows.
             if (replay) replayNew += shade else _newNotifications.tryEmit(shade)
         }
+        return true
     }
 
     fun onNotificationRemoved(key: String, reason: Int = 0) {
         activeSbns.remove(key)
         awaitingApp.remove(key)
-        sortTimes.remove(key)
         if (_voiceRecorderNotification.value?.key == key) {
             _voiceRecorderNotification.value = null
         }
-        val removed = _notifications.value.find { it.key == key }
+        // A newer removal of the same key replaces a held-back one.
+        cancelPendingRemoval(key)
+        // Only an app's own cancel is held back (it may repost at once). A user dismissal,
+        // a snooze and the like take effect immediately.
+        if (reason == android.service.notification.NotificationListenerService.REASON_APP_CANCEL &&
+            _notifications.value.any { it.key == key }
+        ) {
+            // sortTimes stays until the removal is final, so an update keeps its place.
+            val r = Runnable {
+                pendingRemoval.remove(key)
+                // A listener reconnect in the meantime may have kept the row as a restored copy
+                // (a pinned one): that copy stays until the user dismisses it.
+                if (currentList().find { it.key == key }?.isRestored == true) return@Runnable
+                finishRemoval(key, reason)
+            }
+            pendingRemoval[key] = r
+            mainHandler.postDelayed(r, APP_CANCEL_HOLD_MS)
+            return
+        }
+        finishRemoval(key, reason)
+    }
+
+    /** The removal proper: pinned-withdrawal rule, history record, Vault copy, list row. */
+    private fun finishRemoval(key: String, reason: Int) {
+        sortTimes.remove(key)
+        val removed = currentList().find { it.key == key }
         // An app withdrawing a pinned notification (read elsewhere, say) doesn't take it away:
         // it stays as a restored copy until the user dismisses it.
         val appWithdrew = reason == android.service.notification.NotificationListenerService.REASON_APP_CANCEL ||
@@ -516,7 +624,7 @@ class NotificationRepository(
             reason == android.service.notification.NotificationListenerService.REASON_GROUP_SUMMARY_CANCELED
         if (removed != null && !removed.isRestored && appWithdrew && key in _pinnedKeys.value && removed.isVaultable()) {
             vault?.markRestored(key)
-            _notifications.update { current ->
+            mutateList { current ->
                 current.map { if (it.key == key) it.copy(isRestored = true, actions = emptyList(), contentIntent = null) else it }
             }
             return
@@ -539,7 +647,7 @@ class NotificationRepository(
                 (listOf(record) + current.filter { it.key != key }).take(60)
             }
         }
-        _notifications.update { current -> current.filter { it.key != key } }
+        mutateList { current -> current.filter { it.key != key } }
     }
 
     /** Plus: a notification marked to go away once opened goes, as the system shade does it. */

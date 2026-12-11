@@ -62,6 +62,9 @@ class AdaptivePriorityLoop(
     private val localScores = ConcurrentHashMap<String, Float>()
     private val interactionCounts = ConcurrentHashMap<String, Int>()
 
+    /** Set when a score changed since the last periodic save; without it the 60 s tick does nothing. */
+    @Volatile private var dirty = false
+
     init {
         loadPersistedScores()
         startFeedbackLoop()
@@ -93,6 +96,7 @@ class AdaptivePriorityLoop(
                 val newScore = (current * decay + event.type.scoreDelta).coerceIn(-15f, 15f)
                 localScores[event.packageName] = newScore
                 interactionCounts[event.packageName] = count + 1
+                dirty = true
 
                 publishCurrentState()
             }
@@ -120,6 +124,10 @@ class AdaptivePriorityLoop(
     }
 
     private fun evaluateAndPersistLoop() {
+        // No new interactions since the last tick: the published map and the saved copy are
+        // already current, so don't rebuild the map or write SharedPreferences again.
+        if (!dirty) return
+        dirty = false
         publishCurrentState()
         try {
             val prefs = context.getSharedPreferences("supershade_adaptive_loop", Context.MODE_PRIVATE)

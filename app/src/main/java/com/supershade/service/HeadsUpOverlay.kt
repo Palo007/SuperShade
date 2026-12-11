@@ -163,6 +163,8 @@ class HeadsUpOverlay(
 
     private val wm: WindowManager = context.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
+    // One haptics helper for every pop-up this overlay shows, not one per pop-up.
+    private val haptics by lazy { SuperHaptics(context) }
     private var currentView: ComposeView? = null
     private var currentLifecycleOwner: HeadsUpLifecycleOwner? = null
     private var currentDismissToken: Any? = null
@@ -198,7 +200,12 @@ class HeadsUpOverlay(
     private fun scheduleDismiss(ms: Long) {
         val token = Any()
         currentDismissToken = token
-        handler.postDelayed({ if (currentDismissToken === token) fadeOutCurrent() }, ms)
+        handler.postDelayed({
+            if (currentDismissToken === token) {
+                fadeOutCurrent()
+                reshowPinnedMediaSoon()
+            }
+        }, ms)
     }
 
     // Cached so the first frame of a popup already has the right look (no flash of the default).
@@ -248,11 +255,11 @@ class HeadsUpOverlay(
      * the screen look covered. So pop-ups don't blur, unless the Frosted glass style's blur
      * strength is turned up (off by default).
      */
-    private fun applyPopupWindowStyle(style: PopupStyle) {
+    private fun applyPopupWindowStyle(style: PopupStyle, blurStrength: Int) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val baseRadius = (22 * context.resources.displayMetrics.density).toInt().coerceIn(50, 90)
         val radius = if (style == PopupStyle.GLASS) {
-            baseRadius * com.supershade.plus.PlusSettings.popupBlur(context) / 100
+            baseRadius * blurStrength / 100
         } else 0
         val on = radius > 0
         params.flags = if (on) params.flags or WindowManager.LayoutParams.FLAG_BLUR_BEHIND
@@ -319,9 +326,11 @@ class HeadsUpOverlay(
             val style = popupStyle
             // With no blur behind it a see-through card is hard to read over the app, so it stays
             // nearly opaque; the opacity setting applies in full only with the glass blur on.
-            val blurOn = style == PopupStyle.GLASS && com.supershade.plus.PlusSettings.popupBlur(context) > 0
+            // Read once here and handed down, instead of again inside the composition.
+            val blurStrength = com.supershade.plus.PlusSettings.popupBlur(context)
+            val blurOn = style == PopupStyle.GLASS && blurStrength > 0
             val opacity = if (blurOn) popupOpacity else maxOf(popupOpacity, 0.92f)
-            applyPopupWindowStyle(style)
+            applyPopupWindowStyle(style, blurStrength)
             val owner = HeadsUpLifecycleOwner()
             currentLifecycleOwner = owner
             val initialTheme = popupTheme
@@ -367,7 +376,7 @@ class HeadsUpOverlay(
                         else -> { content -> OneUiShadeTheme(isAmoled = isAmoled, content = content) }
                     }
 
-                    val superHaptics = remember { SuperHaptics(context) }
+                    val superHaptics = haptics
                     // Text size and preview length from Settings → Notifications.
                     val baseDensity = androidx.compose.ui.platform.LocalDensity.current
                     val textScale = popupFontScale
@@ -385,12 +394,13 @@ class HeadsUpOverlay(
                                 isAmoled = isAmoled,
                                 style = style,
                                 opacity = opacity,
+                                blurStrength = blurStrength,
                                 onTap = {
                                     com.supershade.util.PendingIntents.openNotification(context, notification.contentIntent, notification.packageName)
-                                    handler.post { dismissCurrent() }
+                                    handler.post { dismissCurrent(); reshowPinnedMediaSoon() }
                                 },
                                 onHide = {
-                                    handler.post { dismissCurrent() }
+                                    handler.post { dismissCurrent(); reshowPinnedMediaSoon() }
                                 },
                                 onDismiss = { towardsRight ->
                                     // Plus: the shade's swipe right / left setting applies here too.
@@ -410,11 +420,11 @@ class HeadsUpOverlay(
                                         com.supershade.plus.SwipeAction.NOTHING -> Unit
                                         com.supershade.plus.SwipeAction.DISMISS -> notificationRepo?.cancelAndRemove(notification.key)
                                     }
-                                    handler.post { dismissCurrent() }
+                                    handler.post { dismissCurrent(); reshowPinnedMediaSoon() }
                                 },
                                 onSnooze = { durationMs ->
                                     notificationRepo?.snooze(notification.key, durationMs)
-                                    handler.post { dismissCurrent() }
+                                    handler.post { dismissCurrent(); reshowPinnedMediaSoon() }
                                 },
                                 onPauseAutoDismiss = {
                                     // Touched: stays a while longer, but never for good (a cancelled
@@ -450,12 +460,27 @@ class HeadsUpOverlay(
             handler.postDelayed({
                 if (currentDismissToken === token) {
                     fadeOutCurrent()
-                    // Plus: a pinned media pop-up comes back once the notification's has gone.
-                    if (mediaPinned) lastMedia?.let { reshow -> handler.postDelayed({ if (mediaPinned && currentView == null) reshow() }, 300L) }
+                    reshowPinnedMediaSoon()
                 }
             }, autoDismissMs)
         }
     }
+
+    /**
+     * Plus: a pinned media pop-up comes back once a notification's pop-up has gone, however it
+     * went (timeout, tap, swipe, snooze). The short wait lets the fade finish first, and nothing
+     * comes back if another pop-up took the place or the shade is open.
+     */
+    private fun reshowPinnedMediaSoon() {
+        if (!mediaPinned) return
+        val reshow = lastMedia ?: return
+        handler.postDelayed({
+            if (mediaPinned && currentView == null && !shadeOpen()) reshow()
+        }, 250L)
+    }
+
+    /** The newest showMedia call waiting out the burst gap; an older one is dropped. */
+    private var mediaPendingToken: Any? = null
 
     /**
      * Displays an ambient lockscreen/peek card for active [media].
@@ -470,8 +495,25 @@ class HeadsUpOverlay(
     ) {
         handler.post {
             if (!active) return@post
+            // Same guards as show(): nothing goes up above an open shade.
+            if (shadeOpen()) return@post
+            // A card went up moments ago: swapping windows now makes the top of the screen jump,
+            // so wait out the gap. A newer call replaces a waiting one.
+            val sinceAdd = android.os.SystemClock.uptimeMillis() - lastAddedAtMs
+            if (currentView != null && sinceAdd < BURST_GAP_MS) {
+                val token = Any()
+                mediaPendingToken = token
+                handler.postDelayed({
+                    if (mediaPendingToken === token) {
+                        showMedia(media, onPlayPause, onSkipNext, onSkipPrevious, autoDismissMs, mediaFlow)
+                    }
+                }, BURST_GAP_MS - sinceAdd)
+                return@post
+            }
+            mediaPendingToken = null
+            lastAddedAtMs = android.os.SystemClock.uptimeMillis()
             fadeOutCurrent(underNew = true)
-            applyPopupWindowStyle(popupStyle)
+            applyPopupWindowStyle(popupStyle, com.supershade.plus.PlusSettings.popupBlur(context))
             mediaPopupShowing = true
             lastMedia = { showMedia(mediaFlow?.value ?: media, onPlayPause, onSkipNext, onSkipPrevious, autoDismissMs, mediaFlow) }
             val owner = HeadsUpLifecycleOwner()
@@ -519,7 +561,7 @@ class HeadsUpOverlay(
                         else -> { content -> OneUiShadeTheme(isAmoled = isAmoled, content = content) }
                     }
 
-                    val superHaptics = remember { SuperHaptics(context) }
+                    val superHaptics = haptics
                     val baseDensity = androidx.compose.ui.platform.LocalDensity.current
                     val textScale = popupFontScale
                     val scaledDensity = remember(baseDensity, textScale) { baseDensity.withTextScale(textScale) }
@@ -588,6 +630,7 @@ class HeadsUpOverlay(
     /** Plus: the media session ended; drop a showing media pop-up (and its pin). */
     fun onMediaGone() {
         handler.post {
+            mediaPendingToken = null
             if (mediaPopupShowing) {
                 mediaPinned = false
                 lastMedia = null
@@ -598,6 +641,7 @@ class HeadsUpOverlay(
 
     fun destroy() {
         handler.removeCallbacksAndMessages(null)
+        mediaPendingToken = null
         burstFlushScheduled = false
         burstPending = null
         mediaPinned = false
@@ -619,6 +663,7 @@ class HeadsUpOverlay(
     fun dismissAll() {
         handler.post {
             burstPending = null
+            mediaPendingToken = null
             if (mediaPopupShowing && mediaPinned) return@post
             dismissCurrent()
         }
@@ -688,6 +733,7 @@ class HeadsUpOverlay(
         isAmoled: Boolean = false,
         style: PopupStyle = PopupStyle.MATCH_THEME,
         opacity: Float = 0.9f,
+        blurStrength: Int = 0,
         onTap: () -> Unit,
         onHide: () -> Unit,
         onDismiss: (towardsRight: Boolean) -> Unit,
@@ -702,35 +748,25 @@ class HeadsUpOverlay(
         val scope = rememberCoroutineScope()
         val theme = LocalShadeTheme.current
 
-        val appIcon by produceState<ImageBitmap?>(null, notification.packageName) {
-            value = withContext(Dispatchers.IO) {
-                try {
-                    ctx.packageManager.getApplicationIcon(notification.packageName)
-                        .toBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
-                        .asImageBitmap()
-                } catch (_: Exception) { null }
-            }
-        }
-        val largeIcon by produceState<ImageBitmap?>(null, notification.largeIcon) {
-            value = withContext(Dispatchers.IO) {
-                try {
-                    notification.largeIcon?.loadDrawable(ctx)
-                        ?.toBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
-                        ?.asImageBitmap()
-                } catch (_: Exception) { null }
-            }
-        }
+        // Both come from a shared cache (and load off the main thread on a miss).
+        val appIcon = com.supershade.ui.shade.rememberAppIcon(notification.packageName, 48)
+        val largeIcon = com.supershade.ui.shade.rememberLargeIcon(notification, 96)
 
         val headerIcon = largeIcon ?: appIcon
         val headerIconSize = if (largeIcon != null) 28.dp else 16.dp
         val headerIconCorner = if (largeIcon != null) 50 else 4
 
-        val appName = remember(notification.packageName) {
-            try {
-                val info = ctx.packageManager.getApplicationInfo(notification.packageName, 0)
-                ctx.packageManager.getApplicationLabel(info).toString()
-            } catch (_: Exception) {
-                notification.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() }
+        // The label lookup hits the package manager, so it loads off the main thread; the guessed
+        // name shows until then (one line either way, so the header keeps its height).
+        val appName by produceState(
+            notification.packageName.substringAfterLast('.').replaceFirstChar { it.uppercase() },
+            notification.packageName,
+        ) {
+            value = withContext(Dispatchers.IO) {
+                try {
+                    val info = ctx.packageManager.getApplicationInfo(notification.packageName, 0)
+                    ctx.packageManager.getApplicationLabel(info).toString()
+                } catch (_: Exception) { value }
             }
         }
 
@@ -781,7 +817,7 @@ class HeadsUpOverlay(
                 PopupStyle.PURE_BLACK -> Color.Black.copy(alpha = opacity)
                 // Without the blur behind it the glass card is denser, so it stays readable.
                 PopupStyle.GLASS -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(
-                    alpha = if (com.supershade.plus.PlusSettings.popupBlur(ctx) > 0) opacity * 0.55f else opacity * 0.9f,
+                    alpha = if (blurStrength > 0) opacity * 0.55f else opacity * 0.9f,
                 )
                 PopupStyle.SOLID -> MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = opacity)
                 PopupStyle.OUTLINE -> Color(0xFF0B0D10).copy(alpha = opacity * 0.85f)
@@ -1598,7 +1634,8 @@ class HeadsUpOverlay(
                     // Progress bar
                     if (media.duration > 0) {
                         Spacer(modifier = Modifier.height(8.dp))
-                        val progress = (media.position.toFloat() / media.duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+                        val position = com.supershade.ui.shade.rememberLivePosition(media)
+                        val progress = (position.toFloat() / media.duration.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
                         when (theme) {
                             is ShadeTheme.Nothing -> {
                                 Box(

@@ -809,7 +809,7 @@ fun NotificationFeed(
             sections.forEach { section ->
                 if (sections.size > 1 || section.type == FeedSectionType.PINNED || section.type == FeedSectionType.CONVERSATIONS) {
                     item(key = "section_header_${section.type.name}") {
-                        FeedSectionHeader(section = section, theme = shadeTheme)
+                        FeedSectionHeader(section = section, theme = shadeTheme, modifier = Modifier.animateItem())
                     }
                 }
                 items(

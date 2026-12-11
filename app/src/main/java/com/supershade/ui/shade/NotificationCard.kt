@@ -105,13 +105,9 @@ import com.supershade.domain.notification.model.NotificationAction
 import com.supershade.domain.notification.model.ShadeNotification
 
 import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.core.graphics.drawable.toBitmap
 import com.supershade.ui.theme.LocalShadeShapeScheme
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -145,25 +141,9 @@ fun NotificationCard(
         }
     }
 
-    val appIconBitmap by produceState<ImageBitmap?>(null, notification.packageName) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                context.packageManager.getApplicationIcon(notification.packageName)
-                    .toBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
-                    .asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
+    val appIconBitmap = rememberAppIcon(notification.packageName, 48)
 
-    val largeIconBitmap by produceState<ImageBitmap?>(null, notification.largeIcon) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                notification.largeIcon?.loadDrawable(context)
-                    ?.toBitmap(96, 96, android.graphics.Bitmap.Config.ARGB_8888)
-                    ?.asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
+    val largeIconBitmap = rememberLargeIcon(notification, 96)
 
     val postTimeLabel by produceState(
         initialValue = relativeTime(notification.postTime),

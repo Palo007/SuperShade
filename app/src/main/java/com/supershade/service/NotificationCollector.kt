@@ -84,7 +84,8 @@ class NotificationCollector : NotificationListenerService() {
         try {
             val current = activeNotifications ?: return
             repository.beginReplay()
-            current.forEach { repository.onNotificationPosted(it, replay = true) }
+            // One list emission for the whole replay, not one per notification.
+            repository.postAll(current.toList(), replay = true)
             repository.onListenerReplayed(current.map { it.key }.toSet(), pruneMissing = reconnected)
         } catch (_: Exception) {}
         try {

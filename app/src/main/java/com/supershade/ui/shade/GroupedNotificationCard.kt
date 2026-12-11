@@ -62,7 +62,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.supershade.haptics.LocalSuperHaptics
@@ -70,16 +69,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import com.supershade.domain.notification.model.ShadeNotification
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 data class NotificationGroup(
     val packageName: String,
@@ -135,15 +129,7 @@ fun GroupedNotificationCard(
         }
     }
 
-    val appIconBitmap by produceState<ImageBitmap?>(null, group.packageName) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                context.packageManager.getApplicationIcon(group.packageName)
-                    .toBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
-                    .asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
+    val appIconBitmap = rememberAppIcon(group.packageName, 48)
 
     val swipeState = rememberFluidSwipeState(key = group.groupKey ?: group.packageName)
 

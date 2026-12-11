@@ -60,22 +60,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.text.font.FontFamily
 import com.supershade.domain.notification.DismissedNotificationRecord
@@ -88,8 +84,6 @@ import com.supershade.ui.theme.LocalShadeShapeScheme
 import com.supershade.ui.theme.LocalShadeTheme
 import com.supershade.ui.theme.ShadeTheme
 import com.supershade.ui.theme.getCardBorder
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 @Composable
 fun NotificationHistorySheet(
@@ -770,15 +764,7 @@ private fun DismissedNotificationCard(
         }
     }
 
-    val appIconBitmap by produceState<ImageBitmap?>(null, record.packageName) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                context.packageManager.getApplicationIcon(record.packageName)
-                    .toBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
-                    .asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
+    val appIconBitmap = rememberAppIcon(record.packageName, 40)
 
     val displayTitle = when {
         record.title.isNotBlank() -> record.title
@@ -954,15 +940,7 @@ fun SnoozedNotificationCard(
         }
     }
 
-    val appIconBitmap by produceState<ImageBitmap?>(null, record.packageName) {
-        value = withContext(Dispatchers.IO) {
-            try {
-                context.packageManager.getApplicationIcon(record.packageName)
-                    .toBitmap(40, 40, android.graphics.Bitmap.Config.ARGB_8888)
-                    .asImageBitmap()
-            } catch (_: Exception) { null }
-        }
-    }
+    val appIconBitmap = rememberAppIcon(record.packageName, 40)
 
     val remainingMs = (record.untilTimestamp - System.currentTimeMillis()).coerceAtLeast(0L)
     val remainingLabel = remember(record.untilTimestamp) {
