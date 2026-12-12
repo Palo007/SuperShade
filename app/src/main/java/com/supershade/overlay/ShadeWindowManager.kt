@@ -159,6 +159,20 @@ class ShadeWindowManager(
         }
     }
 
+    /** Makes the shade window touchable/focusable again, or lets everything through while it closes. */
+    private fun setTouchable(touchable: Boolean, push: Boolean = true) {
+        val mask = WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        val newFlags = if (touchable) params.flags and mask.inv() else params.flags or mask
+        if (newFlags == params.flags) return
+        params.flags = newFlags
+        if (!push) return
+        overlayView?.let { v ->
+            if (v.isAttachedToWindow) {
+                try { windowManager.updateViewLayout(v, params) } catch (_: Exception) {}
+            }
+        }
+    }
+
     /** Plus: moves the blur behind the shade to [to] px over [durationMs], a frame at a time. */
     private fun rampBlur(to: Int, durationMs: Long) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
@@ -214,6 +228,7 @@ class ShadeWindowManager(
             // back with it. A repeat show() of an open shade (one open calls it several times)
             // leaves the blur alone, so a pull in progress keeps driving it.
             if (wasClosing) {
+                setTouchable(true)
                 rampBlur(blurTarget, 220L)
                 attachStatusBarBlocker()
                 // Only a re-open needs the system panel pushed away again. A repeat show() of an
@@ -226,6 +241,8 @@ class ShadeWindowManager(
             return
         }
 
+        // A previous hide() left the window untouchable; a fresh window must take touches.
+        setTouchable(true, push = false)
         val owner = ShadeLifecycleOwner().also { lifecycleOwner = it }
         owner.start()
         val s = viewModel.state.value
@@ -269,12 +286,20 @@ class ShadeWindowManager(
                 }
             }
         }
-        overlayView = view
         try {
             windowManager.addView(view, params)
         } catch (e: Exception) {
+            // No window (overlay permission revoked, bad token): leave nothing half-shown, or
+            // isShowing() would stay true and the strips would refuse touches.
             android.util.Log.e("ShadeWindowManager", "Failed to add overlay window", e)
+            try { owner.stop() } catch (_: Exception) {}
+            overlayView = null
+            lifecycleOwner = null
+            viewModel.pullConsumed()
+            viewModel.close()
+            return
         }
+        overlayView = view
         // Plus: no open fade; the drag fraction (collector in init) drives the blur alone.
         attachStatusBarBlocker()
         // Dispatch window insets to the ComposeView so statusBarsPadding() and
@@ -292,6 +317,8 @@ class ShadeWindowManager(
         if (hideJob?.isActive == true) return
         viewModel.trace("hide <- " + Throwable().stackTrace.drop(1).take(3).joinToString(" < ") { "${it.fileName}:${it.lineNumber}" })
         detachStatusBarBlocker()
+        // The window lingers for the close animation: let touches and focus through to the app below.
+        setTouchable(false)
         viewModel.close()
         // Plus: if the panel has already left (swipe up, back, scrim) the blur is gone and the window can go at once.
         val panelGone = com.supershade.plus.ShadeDragLink.fraction.value > 0.9f
@@ -314,6 +341,8 @@ class ShadeWindowManager(
             }
             ownerToStop?.stop()
             hideJob = null
+            // A stale pull must not drive the next open.
+            if (!viewModel.state.value.isOpen) viewModel.pullConsumed()
         }
     }
 

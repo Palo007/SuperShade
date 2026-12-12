@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 
 /**
  * The strict block ([PlusSettings.strictBlock]): through Shizuku, the system's own shade is kept
- * from expanding at all. The block is asserted at once, again every [REASSERT_MS] and whenever
+ * from expanding at all. The block is asserted at once, again every [REASSERT_MS] while the screen is on and whenever
  * the screen comes on or the phone unlocks (SystemUI restarting, or another app, can lift it),
  * and the accessibility service closes the system shade the moment it shows anyway.
  */
@@ -27,9 +27,17 @@ object StrictBlock {
     /**
      * [block] asserts the block; [restore] puts SS2's own setting back when strict is turned off
      * while running (otherwise the last disableExpansion() would stay in effect).
+     * [reassert] is the periodic re-apply (pass `governor.reassertBlock()`); defaults to [block].
      */
-    fun start(context: Context, scope: CoroutineScope, block: suspend () -> Unit, restore: suspend () -> Unit) {
+    fun start(
+        context: Context,
+        scope: CoroutineScope,
+        block: suspend () -> Unit,
+        restore: suspend () -> Unit,
+        reassert: suspend () -> Unit = block,
+    ) {
         val app = context.applicationContext
+        val power = app.getSystemService(android.os.PowerManager::class.java)
         var wasOn = false
         fun apply() {
             loop?.cancel()
@@ -43,9 +51,12 @@ object StrictBlock {
             }
             wasOn = true
             loop = scope.launch {
+                runCatching { block() }
                 while (isActive) {
-                    runCatching { block() }
                     delay(REASSERT_MS)
+                    // Screen off: nothing to re-block; the screen-on path below covers waking.
+                    if (power?.isInteractive == false) continue
+                    runCatching { reassert() }
                 }
             }
         }

@@ -72,24 +72,44 @@ class ListenerGuard(
         }
 
         var repair: Job? = null
+        // Per disconnect: one alert, and repair attempts that back off (1 min, 5 min, 30 min).
+        var alertedAccessOff = false
+        var alertedRepair = false
+        var attempts = 0
+        var nextAttemptAt = 0L
         combine(NotificationCollector.connected, tick, governor.isCommanderConnected) { connected, _, _ -> connected }
             .onEach { connected ->
-                repair?.cancel()
                 if (connected) {
+                    repair?.cancel()
                     clear()
+                    alertedAccessOff = false
+                    alertedRepair = false
+                    attempts = 0
+                    nextAttemptAt = 0L
                     return@onEach
                 }
+                // A repair (or its grace wait) already under way finishes; a tick doesn't restart
+                // it (that cancelled it before its alert, which then waited for the next slot).
+                if (repair?.isActive == true) return@onEach
                 repair = scope.launch {
                     // A listener reconnects by itself shortly after the service starts.
                     delay(GRACE_MS)
                     if (NotificationCollector.connected.value) return@launch
                     if (!accessGranted()) {
-                        show(accessOff = true)
+                        if (!alertedAccessOff) { alertedAccessOff = true; show(accessOff = true) }
                         return@launch
                     }
+                    // Screen-on, unlock and the poll all land here; the backoff decides.
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now < nextAttemptAt) return@launch
+                    nextAttemptAt = now + BACKOFF_MS[minOf(attempts, BACKOFF_MS.size - 1)]
+                    attempts++
                     tryRepair()
                     delay(REPAIR_WAIT_MS)
-                    if (!NotificationCollector.connected.value) show(accessOff = false)
+                    if (!NotificationCollector.connected.value && !alertedRepair) {
+                        alertedRepair = true
+                        show(accessOff = false)
+                    }
                 }
             }
             .launchIn(scope)
@@ -168,5 +188,7 @@ class ListenerGuard(
         private const val GRACE_MS = 8_000L
         private const val REPAIR_WAIT_MS = 6_000L
         private const val POLL_MS = 60_000L
+        /** Wait after repair attempt 1, 2, 3 and later; reset when the listener connects. */
+        private val BACKOFF_MS = longArrayOf(60_000L, 5 * 60_000L, 30 * 60_000L)
     }
 }

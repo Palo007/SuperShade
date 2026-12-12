@@ -80,6 +80,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -224,14 +225,18 @@ class HeadsUpOverlay(
      * without this a pop-up still came up for every notification while SuperShade was off.
      */
     @Volatile private var active = true
+    // Set once the saved theme and dark mode have been read: a pop-up in the first moments after
+    // a start waits for them (briefly) instead of showing in the default theme.
+    @Volatile private var themeLoaded = false
+    @Volatile private var darkLoaded = false
     private val prefsScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main)
 
     init {
         settings?.let { s ->
             s.popupStyle.onEach { popupStyle = it }.launchIn(prefsScope)
             s.popupOpacity.onEach { popupOpacity = it }.launchIn(prefsScope)
-            s.theme.onEach { popupTheme = it }.launchIn(prefsScope)
-            s.darkThemeMode.onEach { popupDarkMode = it }.launchIn(prefsScope)
+            s.theme.onEach { popupTheme = it; themeLoaded = true }.launchIn(prefsScope)
+            s.darkThemeMode.onEach { popupDarkMode = it; darkLoaded = true }.launchIn(prefsScope)
             s.fontScale.onEach { popupFontScale = it }.launchIn(prefsScope)
             s.bodyLines.onEach { popupBodyLines = it }.launchIn(prefsScope)
             s.isActive.onEach { on ->
@@ -293,9 +298,16 @@ class HeadsUpOverlay(
     /**
      * Displays a peek card for [notification].
      */
-    fun show(notification: ShadeNotification, autoDismissMs: Long = 4_500L) {
+    fun show(notification: ShadeNotification, autoDismissMs: Long = 4_500L) = show(notification, autoDismissMs, 0)
+
+    private fun show(notification: ShadeNotification, autoDismissMs: Long, settingsWaits: Int) {
         handler.post {
             if (!active) return@post
+            // Just started: the settings arrive within a few frames. Wait up to ~300 ms for them.
+            if (settings != null && !(themeLoaded && darkLoaded) && settingsWaits < 6) {
+                handler.postDelayed({ show(notification, autoDismissMs, settingsWaits + 1) }, 50L)
+                return@post
+            }
             // Checked again here: the shade may have opened while this show was queued.
             if (shadeOpen()) return@post
             val nowMs = android.os.SystemClock.uptimeMillis()
@@ -1545,12 +1557,12 @@ class HeadsUpOverlay(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             // Plus: pin keeps the pop-up up until let go or swiped away.
-                            var isPinned by remember { mutableStateOf(pinned) }
+                            // Follows the shared pin, which the shade's live activity can change too.
+                            val isPinned by com.supershade.plus.PopupPin.pinned.collectAsState()
                             IconButton(
                                 onClick = {
                                     haptics.lightTap()
-                                    isPinned = !isPinned
-                                    onPin(isPinned)
+                                    onPin(!isPinned)
                                 },
                                 modifier = Modifier.size(34.dp),
                             ) {

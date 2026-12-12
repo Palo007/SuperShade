@@ -80,6 +80,30 @@ class NotificationCollector : NotificationListenerService() {
         repository.clearAller = null
     }
 
+    /**
+     * The shade-open refresh: the two binder calls (the whole active list, a large parcel, and the
+     * snoozed list) run off the main thread, so the first frame of the pull isn't held up by
+     * them. The results are applied on the main thread, as every other listener callback is.
+     */
+    suspend fun refreshNotificationsOffMain() {
+        val fetchedAt = android.os.SystemClock.uptimeMillis()
+        val (current, snoozed) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val a = try { activeNotifications?.toList() } catch (_: Exception) { null }
+            val s = try { snoozedNotifications?.toList() } catch (_: Exception) { null }
+            a to s
+        }
+        if (current != null) {
+            try {
+                repository.beginReplay()
+                repository.postAll(current, replay = true, fetchedAt = fetchedAt)
+                repository.onListenerReplayed(current.map { it.key }.toSet(), pruneMissing = false)
+            } catch (_: Exception) {}
+        }
+        if (snoozed != null) {
+            try { repository.onSnoozedReplayed(snoozed) } catch (_: Exception) {}
+        }
+    }
+
     fun refreshNotifications(reconnected: Boolean = false) {
         try {
             val current = activeNotifications ?: return

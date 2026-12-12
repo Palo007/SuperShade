@@ -84,7 +84,7 @@ final class HomeSwipeWatch {
         death = null;
         if (d != null) try { listener.asBinder().unlinkToDeath(d, 0); } catch (Exception ignored) {}
         Process p = logcat;
-        if (p != null) p.destroy();
+        if (p != null) p.destroyForcibly();
         InputStream in = touchStream;
         if (in != null) try { in.close(); } catch (Exception ignored) {}
     }
@@ -93,9 +93,11 @@ final class HomeSwipeWatch {
 
     /** {path, maxX, maxY} of the first direct-touch multitouch device, from `getevent -pl`. */
     private static String[] findTouchscreen() {
+        Process p = null;
+        BufferedReader r = null;
         try {
-            Process p = new ProcessBuilder("getevent", "-pl").redirectErrorStream(true).start();
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            p = new ProcessBuilder("getevent", "-pl").redirectErrorStream(true).start();
+            r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             String path = null, maxX = null, maxY = null;
             boolean direct = false;
@@ -120,12 +122,15 @@ final class HomeSwipeWatch {
             if (found == null && path != null && direct && maxX != null && maxY != null) {
                 found = new String[] {path, maxX, maxY};
             }
-            p.waitFor();
+            if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
             if (found == null) Log.w(TAG, "No touchscreen found");
             return found;
         } catch (Exception e) {
             Log.w(TAG, "getevent -pl failed", e);
             return null;
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
+            if (p != null) p.destroyForcibly();
         }
     }
 
@@ -257,16 +262,19 @@ final class HomeSwipeWatch {
     private void followLog() {
         // Lines logged before this point are old swipes: skip them.
         double since = System.currentTimeMillis() / 1000.0;
+        BufferedReader r = null;
+        Process lp = null;
         try {
             Process p = new ProcessBuilder(
                 "logcat", "-b", "main", "-v", "epoch", "-T", "1", "-s", "MiuiShadeTouchHandler:D"
             ).redirectErrorStream(true).start();
             logcat = p;
+            lp = p;
             if (!running) {
-                p.destroy();
+                p.destroyForcibly();
                 return;
             }
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             while (running && (line = r.readLine()) != null) {
                 if (!line.contains("interceptOverviewProxyTouch")) continue;
@@ -284,6 +292,9 @@ final class HomeSwipeWatch {
             }
         } catch (Exception e) {
             if (running) Log.w(TAG, "logcat follow ended", e);
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
+            if (lp != null) lp.destroyForcibly();
         }
         ended();
     }

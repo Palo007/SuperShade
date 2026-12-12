@@ -100,9 +100,11 @@ final class VolumeKeyWatch {
     /** Paths of every input device whose key list has KEY_VOLUMEUP or KEY_VOLUMEDOWN, from `getevent -pl`. */
     private static List<String> findKeyDevices() {
         List<String> found = new ArrayList<>();
+        Process p = null;
+        BufferedReader r = null;
         try {
-            Process p = new ProcessBuilder("getevent", "-pl").redirectErrorStream(true).start();
-            BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+            p = new ProcessBuilder("getevent", "-pl").redirectErrorStream(true).start();
+            r = new BufferedReader(new InputStreamReader(p.getInputStream()));
             String line;
             String path = null;
             boolean hasVolume = false;
@@ -117,9 +119,12 @@ final class VolumeKeyWatch {
                 }
             }
             if (path != null && hasVolume) found.add(path);
-            p.waitFor();
+            if (!p.waitFor(3, java.util.concurrent.TimeUnit.SECONDS)) p.destroyForcibly();
         } catch (Exception e) {
             Log.w(TAG, "getevent -pl failed", e);
+        } finally {
+            if (r != null) try { r.close(); } catch (Exception ignored) {}
+            if (p != null) p.destroyForcibly();
         }
         if (found.isEmpty()) Log.w(TAG, "No volume key device found");
         return found;
@@ -151,6 +156,8 @@ final class VolumeKeyWatch {
             }
         } catch (Exception e) {
             if (running) Log.w(TAG, "Key read ended", e);
+        } finally {
+            try { in.close(); } catch (Exception ignored) {}
         }
         if (readers.decrementAndGet() == 0) ended();
     }

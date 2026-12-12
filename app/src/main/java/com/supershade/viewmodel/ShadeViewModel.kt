@@ -33,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.update
@@ -155,7 +156,15 @@ class ShadeViewModel(
             .onEach { tiles -> _state.update { it.copy(tiles = tiles) } }
             .launchIn(viewModelScope)
 
-        combine(mediaRepo.media, notificationRepo.voiceRecorderNotification) { media, voiceNote ->
+        // The recorder's card is built from its notification; Android re-posts that every second or
+        // so while recording. Only what the card shows counts, so an identical re-post doesn't
+        // rebuild the media state (its new lambdas never compared equal).
+        val recorderNote = notificationRepo.voiceRecorderNotification
+            .distinctUntilChanged { a, b ->
+                a?.key == b?.key && a?.title == b?.title && a?.text == b?.text && (a?.picture === b?.picture || (a?.picture != null && b?.picture != null && a.picture.sameAs(b.picture))) &&
+                    a?.actions?.map { it.label to it.pendingIntent } == b?.actions?.map { it.label to it.pendingIntent }
+            }
+        combine(mediaRepo.media, recorderNote) { media, voiceNote ->
             if (media != null && media.isPlaying) {
                 media
             } else if (voiceNote != null) {
@@ -305,7 +314,8 @@ class ShadeViewModel(
         }
         mediaRepo.refresh()
         tileRepo.reload()
-        notificationRepo.refresh()
+        // Off the main thread: this runs on the pull's first move event.
+        viewModelScope.launch { notificationRepo.refreshOffMain() }
     }
 
     fun setQsExpanded(expanded: Boolean) {

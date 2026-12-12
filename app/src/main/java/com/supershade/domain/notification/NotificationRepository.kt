@@ -404,6 +404,11 @@ class NotificationRepository(
         com.supershade.service.NotificationCollector.instance?.refreshNotifications()
     }
 
+    /** As [refresh], with the binder calls off the main thread. Call from the main thread. */
+    suspend fun refreshOffMain() {
+        com.supershade.service.NotificationCollector.instance?.refreshNotificationsOffMain()
+    }
+
     /**
      * Plus: the packages running a foreground service, which Android marks on the notification the
      * service must show. This is the list behind "Active apps" when Shizuku isn't there to ask
@@ -444,7 +449,17 @@ class NotificationRepository(
      * (each used to re-sort and re-render the shade while it was opening). Every rule of
      * [onNotificationPosted] still applies to each one.
      */
-    fun postAll(sbns: List<StatusBarNotification>, replay: Boolean = true) {
+    /**
+     * @param fetchedAt uptime when [sbns] was read from Android, if that was off the main thread:
+     * a notification removed or re-posted since then is newer than this copy, which mustn't
+     * bring the row back or roll it back to older content.
+     */
+    fun postAll(sbns: List<StatusBarNotification>, replay: Boolean = true, fetchedAt: Long = 0L) {
+        @Suppress("NAME_SHADOWING")
+        val sbns = if (fetchedAt <= 0L) sbns else sbns.filterNot { sbn ->
+            (removedAt[sbn.key] ?: Long.MIN_VALUE) >= fetchedAt ||
+                (activeSbns[sbn.key]?.postTime ?: Long.MIN_VALUE) > sbn.postTime
+        }
         if (sbns.isEmpty() || batch.get() != null) {
             sbns.forEach { onNotificationPosted(it, replay) }
             return
@@ -585,7 +600,15 @@ class NotificationRepository(
         return true
     }
 
+    /** key -> uptime of its last removal, for [postAll]'s off-main replay. Kept small. */
+    private val removedAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
     fun onNotificationRemoved(key: String, reason: Int = 0) {
+        removedAt[key] = android.os.SystemClock.uptimeMillis()
+        if (removedAt.size > 128) {
+            val cutoff = android.os.SystemClock.uptimeMillis() - 60_000L
+            removedAt.entries.removeIf { it.value < cutoff }
+        }
         activeSbns.remove(key)
         awaitingApp.remove(key)
         if (_voiceRecorderNotification.value?.key == key) {

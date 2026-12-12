@@ -353,6 +353,7 @@ class MainActivity : ComponentActivity() {
                         onPreviewShade = {
                             superHaptics.sheetDetent()
                             toggleShadeService(true)
+                            shadeViewModel.pullConsumed()
                             shadeViewModel.open()
                             shadeWindowManager.show()
                         },

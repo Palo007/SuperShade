@@ -89,6 +89,10 @@ class GestureOverlay(
             setOnTouchListener { v, event ->
                 // Let a gesture that began before the shade opened finish; ignore new ones.
                 if (event.actionMasked == MotionEvent.ACTION_DOWN && isShadeOpen()) return@setOnTouchListener false
+                // Overlays draw under the keyguard: never start a pull on the lock screen.
+                if (event.actionMasked == MotionEvent.ACTION_DOWN &&
+                    context.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true
+                ) return@setOnTouchListener false
                 detector.onTouch(v, event)
             }
             addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {

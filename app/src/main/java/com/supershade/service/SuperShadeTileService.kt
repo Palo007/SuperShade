@@ -78,7 +78,9 @@ class SuperShadeTileService : TileService() {
                         settings.setActive(true)
                         toggleShadeService(true)
                     }
-                    collapseSystemShadeAndOpenSuperShade()
+                    // On the lock screen the shade would open invisibly under the keyguard.
+                    if (isLocked) unlockAndRun { collapseSystemShadeAndOpenSuperShade() }
+                    else collapseSystemShadeAndOpenSuperShade()
                 }
             }
         }
@@ -100,6 +102,7 @@ class SuperShadeTileService : TileService() {
         } catch (_: Exception) {
             try { startService(intent) } catch (_: Exception) {}
         }
+        shadeViewModel.pullConsumed()
         shadeViewModel.open()
         windowManager.show()
     }

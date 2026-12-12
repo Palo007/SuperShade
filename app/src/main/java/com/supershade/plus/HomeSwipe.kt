@@ -100,7 +100,7 @@ class HomeSwipe(
                 resetFinger()
                 watching = false
                 appliedFlags = 0 to 0 // the helper lifted its block
-                main.postDelayed({ refresh(lastActive) }, 2000)
+                scheduleRestart()
             }
         }
     }
@@ -111,20 +111,66 @@ class HomeSwipe(
      */
     private var lastActive = false
 
+    /** Consecutive watch runs that ended on their own within [STABLE_RUN_MS]; drives the back-off. */
+    private var failures = 0
+    /** The back-off ran out: no more automatic restarts until the next [refresh] or unlock. */
+    private var gaveUp = false
+    private var startedAt = 0L
+    private val restartTask = Runnable { update(lastActive) }
+
+    /** An explicit refresh: clears the back-off, so a watch that gave up tries again. */
     fun refresh(active: Boolean) {
+        failures = 0
+        gaveUp = false
+        main.removeCallbacks(restartTask)
+        update(active)
+    }
+
+    private fun scheduleRestart() {
+        if (android.os.SystemClock.elapsedRealtime() - startedAt > STABLE_RUN_MS) failures = 0
+        if (failures >= RESTART_DELAYS_MS.size) {
+            gaveUp = true
+            android.util.Log.w(TAG, "Home swipe watch keeps ending; giving up until the next refresh or unlock")
+            return
+        }
+        main.removeCallbacks(restartTask)
+        main.postDelayed(restartTask, RESTART_DELAYS_MS[failures++])
+    }
+
+    private fun update(active: Boolean) {
         lastActive = active
         registerScreenReceiver()
         wanted = active &&
             PlusSettings.homeSwipeDirect(context) &&
             (takesShade() || takesControlCenter()) &&
             governor.isCommanderConnected.value
-        if (wanted && !watching) start()
+        unlocked = !isLocked() && isInteractive()
         if (!wanted && watching) stop()
+        syncWatch()
         // Events aren't followed while SuperShade is off, so look again at what's in front.
         if (wanted) homeNow()?.let { homeInFront = it }
-        unlocked = !isLocked()
         applyBlock()
     }
+
+    /** The watch runs only while wanted and the screen is on and unlocked (no idle getevent/logcat). */
+    private fun syncWatch() {
+        if (watching && !unlocked) stop()
+        if (wanted && unlocked && !watching && !gaveUp && !main.hasCallbacks(restartTask)) start()
+    }
+
+    private fun unlockedChanged(now: Boolean) {
+        if (now == unlocked) return
+        unlocked = now
+        if (now) {
+            failures = 0
+            gaveUp = false
+        }
+        syncWatch()
+        applyBlock()
+    }
+
+    private fun isInteractive(): Boolean =
+        context.getSystemService(android.os.PowerManager::class.java)?.isInteractive != false
 
     /**
      * The window list changed (the accessibility service saw it). Re-reads the lock state here
@@ -134,10 +180,7 @@ class HomeSwipe(
     fun windowsChanged() = recheckLock()
 
     private fun recheckLock() {
-        val now = !isLocked()
-        if (now == unlocked) return
-        unlocked = now
-        applyBlock()
+        unlockedChanged(!isLocked() && isInteractive())
     }
 
     /** The accessibility service saw no system panel on screen. */
@@ -167,6 +210,7 @@ class HomeSwipe(
     /** SuperShade is going away: stop watching and lift the block. */
     fun shutdown() {
         wanted = false
+        main.removeCallbacks(restartTask)
         if (watching) stop()
         applyBlock()
         receiver?.let { r -> try { context.unregisterReceiver(r) } catch (_: Exception) {} }
@@ -179,12 +223,13 @@ class HomeSwipe(
         if (receiver != null) return
         val r = object : android.content.BroadcastReceiver() {
             override fun onReceive(c: Context, intent: android.content.Intent) {
-                unlocked = when (intent.action) {
-                    android.content.Intent.ACTION_SCREEN_OFF -> false
+                val now = when (intent.action) {
+                    // HyperOS can deliver SCREEN_OFF late: only trust it if the screen is really off.
+                    android.content.Intent.ACTION_SCREEN_OFF -> if (isInteractive()) !isLocked() else false
                     android.content.Intent.ACTION_USER_PRESENT -> true
-                    else -> !isLocked()
+                    else -> !isLocked() && isInteractive()
                 }
-                applyBlock()
+                unlockedChanged(now)
             }
         }
         val filter = android.content.IntentFilter().apply {
@@ -209,6 +254,7 @@ class HomeSwipe(
 
     private fun start() {
         watching = true
+        startedAt = android.os.SystemClock.elapsedRealtime()
         val gen = ++generation
         onHelper {
             val range = governor.startHomeSwipe(listener)
@@ -223,12 +269,14 @@ class HomeSwipe(
                 val parts = range.split(' ')
                 maxX = parts.getOrNull(0)?.toIntOrNull() ?: 0
                 maxY = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                startedAt = android.os.SystemClock.elapsedRealtime()
                 android.util.Log.i(TAG, "Home swipe watch running (touchscreen ${maxX}x$maxY)")
             }
         }
     }
 
     private fun stop() {
+        main.removeCallbacks(restartTask)
         // The finger-up won't arrive any more: settle a pull in progress where the finger was.
         if (pulling) onRelease(lastDistance, 0f)
         watching = false
@@ -408,6 +456,10 @@ class HomeSwipe(
         private const val ACTION_UP = 1
         private const val ACTION_MOVE = 2
         private const val SAMPLES = 12
+        /** Waits before restarting a watch that ended by itself; after the last one it gives up. */
+        private val RESTART_DELAYS_MS = longArrayOf(2_000L, 10_000L, 60_000L)
+        /** A watch that ran this long counts as healthy and resets the back-off. */
+        private const val STABLE_RUN_MS = 30_000L
         /** How far a status bar pull toward a kept Control Center goes before it opens, in dp. */
         private const val TOP_EDGE_PULL_DP = 24f
 

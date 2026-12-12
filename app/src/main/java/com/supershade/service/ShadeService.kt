@@ -128,6 +128,8 @@ class ShadeService : Service() {
                 val keepBlocked = settings.isActive.first() && settings.blockSystemShade.first()
                 if (keepBlocked) governor.disableExpansion() else governor.enableExpansion()
             },
+            // The 20 s re-apply is the strict block itself (it must win over "block system shade"
+            // being off); the governor skips a write that changes nothing, so it's cheap.
         )
 
         // Plus: a pull down on a pop-up opens the shade.
@@ -224,8 +226,11 @@ class ShadeService : Service() {
 
         // The strip stays touchable until any in-flight pull has finished, then steps aside
         // so the open shade's top edge gets its touches.
-        combine(shadeViewModel.state.map { it.isOpen }, shadeViewModel.pull) { isOpen, pull ->
-            !(isOpen && pull is com.supershade.viewmodel.ShadePull.Idle)
+        combine(
+            shadeViewModel.state.map { it.isOpen },
+            shadeViewModel.pull.map { it is com.supershade.viewmodel.ShadePull.Idle }.distinctUntilChanged(),
+        ) { isOpen, pullIdle ->
+            !(isOpen && pullIdle)
         }
             .distinctUntilChanged()
             .onEach { touchable -> gestureOverlay?.setTouchable(touchable) }
@@ -325,17 +330,20 @@ class ShadeService : Service() {
         volumeSkip.stop()
         gestureOverlay?.detach()
         gestureOverlay = null
-        headsUpOverlay.destroy()
+        // Only this service's part: the pop-up overlay is shared with the accessibility service,
+        // which keeps feeding it, so don't clear its queue.
+        headsUpOverlay.dismissAll()
         windowManager.hide()
 
-        // Re-enable the native system status bar synchronously before unbinding service.
-        governor.enableExpansionBlocking()
-        // Plus: and the system's own pop-ups.
+        // One bounded restore (status bar flags + pop-ups) instead of several blocking calls.
+        governor.restoreOnShutdownBlocking()
+        // Plus: and the system's own pop-ups, if SuperShade hid them.
         if (systemPopupsHidden) governor.setSystemHeadsUpBlocking(enabled = true)
 
         // Tear down the Shizuku UserService and clean up binder listeners.
         governor.unbindService()
-        connector.cleanup()
+        // connector.cleanup() deliberately not called: it is a Koin single whose listeners are
+        // added once in init; removing them would miss a Shizuku restart after off/on.
         scope.cancel()
     }
 

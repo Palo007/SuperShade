@@ -396,9 +396,19 @@ fun ShadeRoot(
     fun pullOffsetFor(distance: Float): Float = (distance - screenHeightPx).coerceAtMost(0f)
     // A tile opened another screen: slide away so it isn't hidden behind the shade.
     LaunchedEffect(Unit) {
+        // The slide-away runs in its own job. If it ran in the collector itself, any other mover of
+        // dragOffset (a drag, Back, a new pull) would cancel it and kill this collector for good.
+        // The shade is always dismissed at the end, even when the slide is interrupted.
+        var dismissJob: kotlinx.coroutines.Job? = null
         viewModel.dismissRequests.collect {
-            dragOffset.animateTo(-screenHeightPx, tween(180))
-            onDismiss()
+            dismissJob?.cancel()
+            dismissJob = launch {
+                try {
+                    dragOffset.animateTo(-screenHeightPx, tween(180))
+                } finally {
+                    onDismiss()
+                }
+            }
         }
     }
     LaunchedEffect(Unit) {
@@ -407,11 +417,18 @@ fun ShadeRoot(
         val catchUpPx = with(density) { 6.dp.toPx() }
         var chasing = false
         var chaseJob: kotlinx.coroutines.Job? = null
+        // The release settle (open or close) runs in its own job, never in this collector. Another
+        // mover of dragOffset (overscroll, Back, a drag) cancels a running animation; if that ran
+        // in the collector it would die with it and later pulls would be ignored, leaving the shade
+        // open but parked off-screen. A cancelled settle does not call onDismiss: whoever
+        // cancelled it (a new pull, Back, a drag release) now decides the final state.
+        var settleJob: kotlinx.coroutines.Job? = null
         viewModel.pull.collect { p ->
             when (p) {
                 is ShadePull.Idle -> Unit
                 is ShadePull.Dragging -> {
                     scaleOnDrag = false
+                    settleJob?.cancel()
                     val target = pullOffsetFor(p.distancePx)
                     val gap = kotlin.math.abs(target - dragOffset.value)
                     if (!chasing && gap > catchUpPx) chasing = true
@@ -431,6 +448,7 @@ fun ShadeRoot(
                 is ShadePull.Released -> {
                     chasing = false
                     chaseJob?.cancel()
+                    settleJob?.cancel()
                     dragOffset.snapTo(pullOffsetFor(p.distancePx))
                     val v = p.velocityPxPerSec
                     val progress = p.distancePx / screenHeightPx
@@ -439,16 +457,21 @@ fun ShadeRoot(
                     viewModel.pullConsumed()
                     if (open) {
                         haptics.sheetSnap(expanded = true)
-                        settleOpen(
-                            dragOffset,
-                            spring(dampingRatio = 1f, stiffness = 700f),
-                            v.coerceIn(0f, with(density) { 5000.dp.toPx() }),
-                        )
-                        scaleOnDrag = true
+                        settleJob = launch {
+                            settleOpen(
+                                dragOffset,
+                                spring(dampingRatio = 1f, stiffness = 700f),
+                                v.coerceIn(0f, with(density) { 5000.dp.toPx() }),
+                            )
+                            scaleOnDrag = true
+                        }
                     } else {
                         haptics.lightTap()
-                        dragOffset.animateTo(-screenHeightPx, spring(dampingRatio = 1f, stiffness = 600f), initialVelocity = v)
-                        onDismiss()
+                        settleJob = launch {
+                            dragOffset.animateTo(-screenHeightPx, spring(dampingRatio = 1f, stiffness = 600f), initialVelocity = v)
+                            // Only reached when the close finished; a cancel skips this line.
+                            onDismiss()
+                        }
                     }
                 }
             }

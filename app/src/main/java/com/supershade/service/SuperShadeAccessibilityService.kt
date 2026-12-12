@@ -152,8 +152,11 @@ class SuperShadeAccessibilityService : AccessibilityService() {
 
         // This strip sits above every app window, including the shade. Once a pull has
         // finished and the shade is open, step aside so the shade's top edge is usable.
-        combine(shadeViewModel.state.map { it.isOpen }, shadeViewModel.pull) { isOpen, pull ->
-            !(isOpen && pull is com.supershade.viewmodel.ShadePull.Idle)
+        combine(
+            shadeViewModel.state.map { it.isOpen },
+            shadeViewModel.pull.map { it is com.supershade.viewmodel.ShadePull.Idle }.distinctUntilChanged(),
+        ) { isOpen, pullIdle ->
+            !(isOpen && pullIdle)
         }
             .distinctUntilChanged()
             .onEach { touchable -> setCaptureTouchable(touchable) }
@@ -310,6 +313,11 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         val statusBarPx = statusBarHeightPx - (20 * resources.displayMetrics.density).toInt()
         zoneViews = com.supershade.plus.GestureZones.addWindows(this, wm, view, params, statusBarPx)
         android.util.Log.i("SuperShadeA11y", "Touch zone added as ${zoneViews.size} window(s)")
+        // A fresh attach (rotation, dark mode, relayout) builds touchable params, and the
+        // distinct combine in onServiceConnected will not re-apply: sync with the current state.
+        setCaptureTouchable(
+            !(shadeViewModel.state.value.isOpen && shadeViewModel.pull.value is com.supershade.viewmodel.ShadePull.Idle)
+        )
     }
 
     /** The zone's settings changed: lay it out again. */
@@ -683,11 +691,7 @@ class SuperShadeAccessibilityService : AccessibilityService() {
             return
         }
         if (!fromPull) shadeViewModel.pullConsumed()
-        // Collapse native system panel via Shizuku without injecting synthetic BACK keycodes
-        scope.launch {
-            governor.collapse()
-        }
-
+        // No collapse here: ShadeWindowManager.show() collapses on a fresh add / re-open.
         val intent = Intent(this, ShadeService::class.java).apply {
             action = ShadeService.ACTION_OPEN_SHADE
             putExtra(ShadeService.EXTRA_EXPAND_QS, expandQs)
@@ -818,7 +822,13 @@ class SuperShadeAccessibilityService : AccessibilityService() {
         shadeWindowManager.hide()
         // Plus: lift the home screen block (queued after any earlier helper call, so it lands last).
         homeSwipe.shutdown()
-        governor.restoreSystemStatusBarBlocking()
+        // If SuperShade is still active (service turned off by the user/OS), keep the system
+        // shade blocked: restoring would leave it open with nothing to re-block it.
+        if (!isSuperShadeActive) {
+            // Also ends any Control Center hold; no separate release here (it could block the
+            // main thread well past any timeout: its write can't be cut short).
+            governor.restoreOnShutdownBlocking()
+        }
         scope.cancel()
         instance = null
     }

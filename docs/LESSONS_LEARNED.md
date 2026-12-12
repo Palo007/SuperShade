@@ -142,3 +142,26 @@ Symptom: one notification arriving made the top of the screen blink.
 `adb shell screenrecord` records at ~120 fps and drops still frames. Use ffmpeg `showinfo` for
 timestamps, `crop` + `signalstats` for per-frame brightness of the top area (a one-frame step is a
 window vanishing), and `tile` for a contact sheet of the frames around it.
+
+## Status bar block that outlives the app (2026-12)
+
+- `cmd statusbar send-disable-flag statusbar-expansion` is held by a token inside
+  system_server, not by SuperShade. After a force-stop, crash or uninstall nothing sends `none`,
+  and the system shade stays blocked until reboot.
+- The Shizuku helper (`:commander`, a non-daemon user service) dies with the app. Flags it sets
+  through `StatusBarManager.disable` die with it. So the block now goes through the helper
+  (`DISABLE_EXPAND`, in the same token as HomeSwipe's flags), and `cmd` is only the fallback
+  while no helper is connected. Every connect sends `cmd … none` once to clear an old block.
+- Checked on the phone: `am crash com.supershade.debug` removes the app and `:commander` within
+  2 s, and `dumpsys statusbar` (`mDisableRecords`) shows no flag left.
+- Each flag write goes through one lock, with a cache that skips identical writes. HomeSwipe's
+  lift never waits for that lock: it must beat the launcher's ~35 ms handoff.
+
+## A pull that never ends (2026-12)
+
+- The settle animations ran inside the pull collector's own coroutine. Anything else that moved
+  the panel (Back, an overscroll snap, a tile closing the shade) cancelled it, which ended the
+  collector for good: the shade counted as open, parked off-screen, and ate every touch.
+  The settle now runs in a child job.
+- Testable over ADB: `input swipe 634 15 634 1900 500`, then Back, then a second swipe 0.15 s
+  later (inside the 260 ms close), and read `pull=` / `open=` from the accessibility `dump()`.
