@@ -251,6 +251,11 @@ fun SettingsScreen(
         page = SettingsPage.HOME
     }
     val pageScroll = remember(page) { androidx.compose.foundation.ScrollState(0) }
+    // The shade's media card menu ("Media settings…") opens the page that has the media settings.
+    val deepLink = SettingsDeepLink.pending.value
+    androidx.compose.runtime.LaunchedEffect(deepLink) {
+        if (deepLink == SettingsDeepLink.MEDIA) page = SettingsPage.APPEARANCE
+    }
 
     CompositionLocalProvider(
         LocalBackdropTheme provides backdropTheme,

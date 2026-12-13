@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.DropdownMenu
@@ -53,6 +55,9 @@ fun HideableMediaCard(
     // Keyed by player: a fresh card (after Undo or another app) starts at rest.
     val swipeState = rememberFluidSwipeState(media.packageName)
     var menuOpen by remember { mutableStateOf(false) }
+    // Force stop asks for a second tap (as on notification cards).
+    var confirmStop by remember(media.packageName) { mutableStateOf(false) }
+    val appStopper = com.supershade.plus.LocalNotificationAppStopper.current
     val appName = remember(media.packageName) {
         try {
             val pm = context.packageManager
@@ -82,7 +87,7 @@ fun HideableMediaCard(
                 haptics.lightTap()
                 menuOpen = true
             }
-            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false; confirmStop = false }) {
                 DropdownMenuItem(
                     text = {
                         Text(
@@ -103,6 +108,43 @@ fun HideableMediaCard(
                     leadingIcon = { Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(20.dp)) },
                     onClick = { menuOpen = false; onOpenSettings() },
                 )
+                if (appStopper != null) {
+                    DropdownMenuItem(
+                        text = { Text("App info", style = MaterialTheme.typography.bodyMedium) },
+                        leadingIcon = { Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        onClick = { menuOpen = false; appStopper.openAppInfo(media.packageName) },
+                    )
+                    if (appStopper.canStop(media.packageName)) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    if (confirmStop) "Tap again to stop $appName" else "Force stop app",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.StopCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                if (!confirmStop) {
+                                    haptics.lightTap()
+                                    confirmStop = true
+                                } else {
+                                    haptics.sheetDetent()
+                                    confirmStop = false
+                                    menuOpen = false
+                                    appStopper.stop(media.packageName)
+                                }
+                            },
+                        )
+                    }
+                }
             }
         }
     }

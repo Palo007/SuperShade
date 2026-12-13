@@ -66,6 +66,16 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenu
 import org.koin.compose.koinInject
 
+/**
+ * A settings place the shade asked to open (the shade and settings share one process). The
+ * settings screen goes there and the section clears it once it is on screen.
+ */
+object SettingsDeepLink {
+    /** Appearance -> Media card (card style, hiding paused players, always-hidden players). */
+    const val MEDIA = "media"
+    val pending = androidx.compose.runtime.mutableStateOf<String?>(null)
+}
+
 /** Pages of the settings hub. The home page lists the rest. */
 enum class SettingsPage(
     val title: String,

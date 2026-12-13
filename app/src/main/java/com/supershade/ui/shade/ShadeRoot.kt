@@ -155,6 +155,8 @@ fun ShadeRoot(
     var showPowerMenu by remember { mutableStateOf(false) }
     // Media card long-press -> "Media settings…": the app's settings (hidden players live under Plus).
     fun openMediaSettings() {
+        // Settings opens on the Appearance page's media card section, not its home page.
+        com.supershade.ui.settings.SettingsDeepLink.pending.value = com.supershade.ui.settings.SettingsDeepLink.MEDIA
         try {
             context.startActivity(
                 Intent(context, com.supershade.MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),

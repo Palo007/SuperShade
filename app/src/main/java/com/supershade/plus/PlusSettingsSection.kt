@@ -25,6 +25,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -389,6 +390,19 @@ fun PlusAppearanceSection() {
                 PlusSettings.put(context, PlusSettings.AMBIENT_GLOW, it)
             }
         }
+        // Scrolled to when the shade's media card menu opened settings ("Media settings…").
+        val mediaRequester = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+        val deepLink = com.supershade.ui.settings.SettingsDeepLink.pending.value
+        androidx.compose.runtime.LaunchedEffect(deepLink) {
+            if (deepLink == com.supershade.ui.settings.SettingsDeepLink.MEDIA) {
+                kotlinx.coroutines.delay(250) // let the page lay out first
+                mediaRequester.bringIntoView()
+                com.supershade.ui.settings.SettingsDeepLink.pending.value = null
+            }
+        }
+        androidx.compose.foundation.layout.Box(
+            Modifier.bringIntoViewRequester(mediaRequester),
+        ) {
         PlusCard("Media card") {
             var mediaMode by remember { mutableStateOf(PlusSettings.mediaCardMode(context)) }
             Text("Media card in the shade", style = MaterialTheme.typography.titleSmall)
@@ -422,6 +436,7 @@ fun PlusAppearanceSection() {
             }
             Divider()
             MediaHidingSettings()
+        }
         }
     }
 }
