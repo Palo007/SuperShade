@@ -165,6 +165,11 @@ fun NotificationCard(
         else -> ""
     }
 
+    // The app's own layout (no title or text of its own, as Merach's workout "live activity").
+    // Falls back to the title and text when Android can't show it.
+    var customViewFailed by remember(notification.key) { mutableStateOf(false) }
+    val showCustomView = notification.hasCustomView && !customViewFailed
+
     val swipeState = rememberFluidSwipeState(key = notification.key)
 
     // Plus: what a swipe right / left does (Settings -> SuperShade Plus -> Notifications). A mail
@@ -572,7 +577,8 @@ fun NotificationCard(
                                 }
                             }
 
-                            val canExpand = notification.actions.isNotEmpty() || notification.picture != null || displayText.length > 50
+                            val canExpand = notification.actions.isNotEmpty() || notification.picture != null || displayText.length > 50 ||
+                                (showCustomView && notification.customBigView != null)
                             val chevronRotation by animateFloatAsState(
                                 targetValue = if (expanded) 180f else 0f,
                                 animationSpec = spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMediumLow),
@@ -620,6 +626,8 @@ fun NotificationCard(
                         }
 
                         if (!compact) {
+                            // The header already names the app: no second app name above its layout.
+                            if (!(showCustomView && notification.title.isBlank())) {
                             Spacer(Modifier.height(2.dp))
                             Text(
                                 text = displayTitle,
@@ -628,7 +636,8 @@ fun NotificationCard(
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                            if (displayText.isNotBlank()) {
+                            }
+                            if (displayText.isNotBlank() && !showCustomView) {
                                 Spacer(Modifier.height(2.dp))
                                 Text(
                                     text = displayText,
@@ -712,6 +721,20 @@ fun NotificationCard(
                                 }
                             }
                         }
+                    }
+                }
+
+                if (showCustomView) {
+                    val layout = (if (expanded) notification.customBigView else null)
+                        ?: notification.customView ?: notification.customBigView
+                    if (layout != null) {
+                        Spacer(Modifier.height(if (compact) 4.dp else 6.dp))
+                        NotificationCustomView(
+                            views = layout,
+                            // Close to the system shade's limits for custom layouts.
+                            maxHeight = if (expanded) 260.dp else 120.dp,
+                            onFailed = { customViewFailed = true },
+                        )
                     }
                 }
 

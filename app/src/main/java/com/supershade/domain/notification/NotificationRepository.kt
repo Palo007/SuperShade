@@ -359,7 +359,7 @@ class NotificationRepository(
                 val shade = sbn.toShadeNotification(
                     categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
                 )
-                if (shade.title.isBlank() && shade.text.isBlank()) return@mapNotNull null
+                if (shade.title.isBlank() && shade.text.isBlank() && !shade.hasCustomView) return@mapNotNull null
                 snoozedUntil.putIfAbsent(sbn.key, UNKNOWN_SNOOZE_END)
                 SnoozeRecord(
                     key = sbn.key,
@@ -532,7 +532,7 @@ class NotificationRepository(
         val category = categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
         val shade = sbn.toShadeNotification(category)
 
-        if (shade.title.isBlank() && shade.text.isBlank()) return false
+        if (shade.title.isBlank() && shade.text.isBlank() && !shade.hasCustomView) return false
         // Checked before isSnoozed: Android re-posts some of these several times in a row (one per
         // overlay window), and every post it delivers is showing in the system shade, so each one
         // must be snoozed again, even inside the grace window.
@@ -856,6 +856,8 @@ private fun ShadeNotification.sameDisplayAs(other: ShadeNotification, ctx: andro
         conversationTitle == other.conversationTitle && otpCode == other.otpCode && isVipAlert == other.isVipAlert &&
         isRestored == other.isRestored && isEmail == other.isEmail && channelId == other.channelId &&
         contentIntent == other.contentIntent &&
+        // RemoteViews has no content equality; a new one is a new look (a live workout timer...).
+        customView === other.customView && customBigView === other.customBigView &&
         sameIcon(largeIcon, other.largeIcon, ctx) && sameIcon(smallIcon, other.smallIcon, ctx) &&
         (picture === other.picture || (picture != null && other.picture != null && picture.sameAs(other.picture))) &&
         actions.size == other.actions.size &&

@@ -34,7 +34,16 @@ data class ShadeNotification(
     val isRestored: Boolean = false,
     /** A mail app's notification (category email, or a known mail app). Only these get the Plus swipe mail actions. */
     val isEmail: Boolean = false,
-)
+    /**
+     * The app's own layout (setCustomContentView / DecoratedCustomViewStyle). Some apps (fitness
+     * "live activities", players, VPNs) put everything there and leave title and text empty.
+     */
+    val customView: android.widget.RemoteViews? = null,
+    /** The expanded custom layout (setCustomBigContentView), when the app set one. */
+    val customBigView: android.widget.RemoteViews? = null,
+) {
+    val hasCustomView: Boolean get() = customView != null || customBigView != null
+}
 
 data class NotificationAction(
     val label: String,
@@ -45,6 +54,9 @@ data class NotificationAction(
 )
 
 private const val MAX_TEXT_CHARS = 2000
+
+/** Notification.EXTRA_CONTAINS_CUSTOM_VIEW (hidden in the SDK): set by the builder for an app's own layout. */
+private const val EXTRA_CONTAINS_CUSTOM_VIEW = "android.contains.customView"
 
 fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNotification {
     val extras = notification.extras
@@ -99,6 +111,16 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         } else bmp
     }
 
+    // Only the app's own layouts: apps targeting API < 24 also get Android's standard template in
+    // contentView, which would just repeat the title and text. A notification with no title and no
+    // text but a contentView is shown by that view either way.
+    val hasOwnLayout = extras.getBoolean(EXTRA_CONTAINS_CUSTOM_VIEW, false) ||
+        (rawTitle.isBlank() && rawText.isBlank())
+    @Suppress("DEPRECATION")
+    val customView = if (hasOwnLayout) notification.contentView else null
+    @Suppress("DEPRECATION")
+    val customBigView = if (hasOwnLayout) notification.bigContentView else null
+
     val isMessaging = notification.category == Notification.CATEGORY_MESSAGE ||
         extras.containsKey(Notification.EXTRA_MESSAGING_PERSON) ||
         extras.containsKey(Notification.EXTRA_MESSAGES) ||
@@ -139,6 +161,8 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
         isVipAlert = com.supershade.domain.notification.OtpDetector.isVipAlert(rawTitle, detectText, rawSubText),
         isEmail = notification.category == Notification.CATEGORY_EMAIL ||
             packageName in com.supershade.plus.SwipeActions.MAIL_PACKAGES,
+        customView = customView,
+        customBigView = customBigView,
     )
 }
 

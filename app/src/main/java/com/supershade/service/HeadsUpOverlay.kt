@@ -1165,6 +1165,12 @@ class HeadsUpOverlay(
                             )
                         }
 
+                        // No title and no text: the app drew everything in its own layout.
+                        val customLayout = notification.customView ?: notification.customBigView
+                        if (customLayout != null && notification.title.isBlank() && notification.text.isBlank()) {
+                            com.supershade.ui.shade.NotificationCustomView(views = customLayout, maxHeight = 120.dp)
+                        }
+
                         // Action buttons (Reply / Mark read / etc.)
                         if (notification.actions.isNotEmpty() && replyingAction == null) {
                             Spacer(Modifier.height(6.dp))
