@@ -341,6 +341,9 @@ class ActiveAppsState internal constructor(
     /** Whether Stop ends an app in one tap (with Shizuku); otherwise it opens the app's settings. */
     val canStop: Boolean get() = canRunPrivileged()
 
+    /** Whether [packageName] may be offered for stopping (not the shade, the system, Shizuku, the keyboard or home). */
+    fun canStopApp(packageName: String): Boolean = !ActiveApps.hidden(context, packageName)
+
     /**
      * Stops [packageName]: force-stops it where Shizuku can, else opens its app info (which has
      * Force stop) and calls [onLeftShade].
@@ -364,6 +367,30 @@ class ActiveAppsState internal constructor(
         }
     }
 }
+
+/** Lets a notification's long-press menu force-stop the app that posted it. */
+class NotificationAppStopper(
+    private val context: Context,
+    private val apps: ActiveAppsState,
+    private val onLeftShade: () -> Unit,
+) {
+    /** True when [packageName] can be force-stopped in one go (Shizuku is there and the app isn't protected). */
+    fun canStop(packageName: String): Boolean = apps.canStop && apps.canStopApp(packageName)
+    fun stop(packageName: String) = apps.stop(packageName, onLeftShade)
+
+    /** Opens [packageName]'s app info (which has Force stop and Uninstall) and closes the shade. */
+    fun openAppInfo(packageName: String) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+            onLeftShade()
+        } catch (_: Exception) {}
+    }
+}
+
+val LocalNotificationAppStopper = androidx.compose.runtime.compositionLocalOf<NotificationAppStopper?> { null }
 
 private object ShellParsers {
     private val servicePkgRegex = Regex("""ServiceRecord\{[^}]*\s+u\d+\s+([a-zA-Z0-9._]+)/""")

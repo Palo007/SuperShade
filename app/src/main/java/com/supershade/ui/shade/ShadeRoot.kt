@@ -630,6 +630,9 @@ fun ShadeRoot(
         LocalShadeShapeScheme provides shapeScheme,
         LocalBackdropTheme provides backdropTheme,
         com.supershade.plus.LocalShadeSpacing provides plusSpacing,
+        com.supershade.plus.LocalNotificationAppStopper provides remember(activeApps) {
+            com.supershade.plus.NotificationAppStopper(context, activeApps) { onDismiss() }
+        },
     ) {
         // Plus: Liquid Glass turns the cards to glass inside the theme.
         val baseDensity = LocalDensity.current

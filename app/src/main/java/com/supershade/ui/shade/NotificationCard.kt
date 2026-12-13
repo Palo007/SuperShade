@@ -34,6 +34,8 @@ import android.provider.Settings
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Check
 import android.content.ClipData
@@ -130,6 +132,9 @@ fun NotificationCard(
     var expanded by remember { mutableStateOf(false) }
     var replyingAction by remember { mutableStateOf<NotificationAction?>(null) }
     var showSettingsMenu by remember { mutableStateOf(false) }
+    // Force stop asks for a second tap: it ends whatever the app is doing (a workout, a download).
+    var confirmStop by remember { mutableStateOf(false) }
+    val appStopper = com.supershade.plus.LocalNotificationAppStopper.current
 
     // Resolve readable app name from the package
     val appName = remember(notification.packageName) {
@@ -821,7 +826,7 @@ fun NotificationCard(
                 // Settings & Snooze dropdown — shown on long-press (OS-style)
                 DropdownMenu(
                     expanded = showSettingsMenu,
-                    onDismissRequest = { showSettingsMenu = false },
+                    onDismissRequest = { showSettingsMenu = false; confirmStop = false },
                 ) {
                     DropdownMenuItem(
                         text = { Text("Notification settings", style = MaterialTheme.typography.bodyMedium) },
@@ -911,6 +916,73 @@ fun NotificationCard(
                                 showSettingsMenu = false
                                 haptics.lightTap()
                                 onTogglePin()
+                            },
+                        )
+                    }
+                    if (notification.title.isNotBlank() || notification.text.isNotBlank()) {
+                        DropdownMenuItem(
+                            text = { Text("Copy text", style = MaterialTheme.typography.bodyMedium) },
+                            leadingIcon = {
+                                Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(20.dp))
+                            },
+                            onClick = {
+                                showSettingsMenu = false
+                                haptics.lightTap()
+                                try {
+                                    val copied = listOf(notification.title, notification.text).filter { it.isNotBlank() }.joinToString("\n")
+                                    val clipboard = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText(appName, copied))
+                                } catch (_: Exception) {}
+                            },
+                        )
+                    }
+                    DropdownMenuItem(
+                        text = { Text("App info", style = MaterialTheme.typography.bodyMedium) },
+                        leadingIcon = {
+                            Icon(Icons.Default.Info, contentDescription = null, modifier = Modifier.size(20.dp))
+                        },
+                        onClick = {
+                            showSettingsMenu = false
+                            if (appStopper != null) {
+                                appStopper.openAppInfo(notification.packageName)
+                            } else {
+                                try {
+                                    context.startActivity(
+                                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.fromParts("package", notification.packageName, null))
+                                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    )
+                                } catch (_: Exception) {}
+                            }
+                        },
+                    )
+                    if (appStopper != null && !notification.isRestored && appStopper.canStop(notification.packageName)) {
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (confirmStop) "Tap again to stop $appName" else "Force stop app",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    Icons.Default.StopCircle,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = MaterialTheme.colorScheme.error,
+                                )
+                            },
+                            onClick = {
+                                if (!confirmStop) {
+                                    haptics.lightTap()
+                                    confirmStop = true
+                                } else {
+                                    haptics.sheetDetent()
+                                    confirmStop = false
+                                    showSettingsMenu = false
+                                    // The system removes the app's notifications when it stops.
+                                    appStopper.stop(notification.packageName)
+                                }
                             },
                         )
                     }
