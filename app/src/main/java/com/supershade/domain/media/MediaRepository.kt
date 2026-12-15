@@ -2,6 +2,8 @@ package com.supershade.domain.media
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.session.MediaController
 import android.media.session.MediaSession
@@ -11,9 +13,15 @@ import android.os.Handler
 import android.os.Looper
 import com.supershade.plus.PlusSettings
 import com.supershade.service.NotificationCollector
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MediaRepository(private val context: Context) {
 
@@ -30,6 +38,17 @@ class MediaRepository(private val context: Context) {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeController: MediaController? = null
 
+    // Art: the metadata's bitmap comes over binder as a new object on every read, so an unchanged
+    // picture is matched by content and the previous object kept; the card's palette, tint and
+    // image then aren't rebuilt on every play/pause. Art given only as a URI is decoded off the
+    // main thread, scaled down, once per URI (failures too).
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var lastArt: Bitmap? = null
+    private var uriArtKey: String? = null
+    private var uriArtBitmap: Bitmap? = null
+    private var uriArtPending: String? = null
+    private var uriArtJob: Job? = null
+
     // Bug 1: track whether the listener was successfully registered
     private var listenerRegistered = false
 
@@ -40,7 +59,8 @@ class MediaRepository(private val context: Context) {
         override fun onSessionDestroyed() {
             activeController?.unregisterCallback(this)
             activeController = null
-            _media.value = null
+            // No null in between: refresh() shows the next player, or null when there's none,
+            // so a card handed over to another player doesn't blink out first.
             refresh()
         }
     }
@@ -52,6 +72,12 @@ class MediaRepository(private val context: Context) {
     fun refresh() {
         try {
             val component = ComponentName(context, NotificationCollector::class.java)
+            // Notification access granted after start: the session listener couldn't register
+            // then, so new players would only be seen when the shade opens.
+            if (!listenerRegistered) {
+                sessionManager.addOnActiveSessionsChangedListener(sessionsListener, component, mainHandler)
+                listenerRegistered = true
+            }
             trackBestController(sessionManager.getActiveSessions(component))
         } catch (_: SecurityException) {
             _media.value = null
@@ -80,6 +106,8 @@ class MediaRepository(private val context: Context) {
         activeController?.unregisterCallback(controllerCallback)
         activeController = null
         mainHandler.removeCallbacks(autoHideCheck)
+        uriArtJob?.cancel()
+        uriArtJob = null
         tracked.values.forEach { (c, cb) -> c.unregisterCallback(cb) }
         tracked.clear()
         // Bug 1: guard remove call so it only runs when the listener was registered
@@ -239,8 +267,10 @@ class MediaRepository(private val context: Context) {
             it.playbackState?.state == PlaybackState.STATE_PLAYING
         } ?: visible.firstOrNull()
 
-        // Bug 2: skip emission entirely when both sides are already null
-        if (best == null && _media.value == null) return
+        // Bug 2: skip emission entirely when both sides are already null. Only with no shown
+        // controller left: one with no metadata yet must still be let go (hidden or gone), or
+        // its next metadata would bring its card back.
+        if (best == null && activeController == null && _media.value == null) return
 
         val sameShown = best?.sessionToken == activeController?.sessionToken
         if (!sameShown) {
@@ -254,33 +284,86 @@ class MediaRepository(private val context: Context) {
 
     private fun updateFromActive() = updateFromController(activeController)
 
+    private fun stableArt(art: Bitmap?): Bitmap? {
+        val old = lastArt
+        if (art != null && old != null && old !== art && !old.isRecycled &&
+            runCatching { art.sameAs(old) }.getOrDefault(false)
+        ) return old
+        lastArt = art
+        return art
+    }
+
+    /** The decoded art for [uri] if ready; else starts the decode and shows the card again once done. */
+    private fun artFromUri(uri: String): Bitmap? {
+        if (uri == uriArtKey) return uriArtBitmap
+        if (uri == uriArtPending && uriArtJob?.isActive == true) return null
+        uriArtJob?.cancel()
+        uriArtPending = uri
+        uriArtJob = scope.launch {
+            val bitmap = withContext(Dispatchers.IO) { decodeScaled(uri) }
+            uriArtKey = uri
+            uriArtBitmap = bitmap
+            uriArtPending = null
+            updateFromActive()
+        }
+        return null
+    }
+
+    /** Decodes [uri] to about the size the system gives session art (320 dp), not full size. */
+    private fun decodeScaled(uri: String): Bitmap? = try {
+        val parsed = android.net.Uri.parse(uri)
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        resolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        val target = (320 * context.resources.displayMetrics.density).toInt().coerceAtLeast(256)
+        var sample = 1
+        while (bounds.outWidth / (sample * 2) >= target && bounds.outHeight / (sample * 2) >= target) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        resolver.openInputStream(parsed)?.use { BitmapFactory.decodeStream(it, null, opts) }
+    } catch (_: Exception) {
+        null
+    }
+
+    /**
+     * A session reports its position as of its last state change (often the start of the song),
+     * with the time of that report. Both go to the card, which counts on from that time, as the
+     * system's own player does. Not carried forward here: then every re-read (shade open,
+     * metadata-only callbacks) would make a new, unequal state and redraw the card.
+     */
+    private fun positionOf(state: PlaybackState?, duration: Long): Long {
+        state ?: return 0L
+        val pos = state.position
+        return if (duration > 0L) pos.coerceIn(0L, duration) else pos.coerceAtLeast(0L)
+    }
+
     private fun updateFromController(controller: MediaController?) {
         _extrasTick.value++
         val meta = controller?.metadata
-        val newArt = meta?.getBitmap(MediaMetadata.METADATA_KEY_ART)
-            ?: meta?.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
-        val artUriStr = meta?.getString(MediaMetadata.METADATA_KEY_ART_URI)
-            ?: meta?.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-        val uriArt = if (newArt == null && !artUriStr.isNullOrBlank()) {
-            try {
-                val uri = android.net.Uri.parse(artUriStr)
-                context.contentResolver.openInputStream(uri)?.use { stream ->
-                    android.graphics.BitmapFactory.decodeStream(stream)
-                }
-            } catch (_: Exception) { null }
-        } else null
-        val finalArt = newArt ?: uriArt
+        if (meta == null) {
+            _media.value = null
+            return
+        }
+        val bitmapArt = meta.getBitmap(MediaMetadata.METADATA_KEY_ART)
+            ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
+        val artUriStr = meta.getString(MediaMetadata.METADATA_KEY_ART_URI)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+        val finalArt = stableArt(bitmapArt)
+            ?: if (!artUriStr.isNullOrBlank()) artFromUri(artUriStr) else null
+        val playback = controller.playbackState
+        val duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION)
 
-        _media.value = if (meta == null) null else MediaState(
+        _media.value = MediaState(
             title = meta.getString(MediaMetadata.METADATA_KEY_TITLE) ?: "",
             artist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
                 ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST) ?: "",
             album = meta.getString(MediaMetadata.METADATA_KEY_ALBUM) ?: "",
             albumArt = finalArt,
-            isPlaying = controller.playbackState?.state == PlaybackState.STATE_PLAYING,
+            isPlaying = playback?.state == PlaybackState.STATE_PLAYING,
             packageName = controller.packageName ?: "",
-            duration = meta.getLong(MediaMetadata.METADATA_KEY_DURATION),
-            position = controller.playbackState?.position ?: 0L,
+            duration = duration,
+            position = positionOf(playback, duration),
+            positionAt = playback?.lastPositionUpdateTime?.takeIf { it > 0L } ?: 0L,
+            speed = playback?.playbackSpeed?.takeIf { it > 0f } ?: 1f,
             sessionActivity = controller.sessionActivity,
         )
     }

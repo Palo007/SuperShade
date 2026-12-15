@@ -84,6 +84,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -94,6 +95,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -102,7 +104,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
 import com.supershade.domain.media.MediaState
 import com.supershade.haptics.LocalSuperHaptics
@@ -133,6 +134,8 @@ fun AudioEqualizerVisualizer(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
+    // Only while playing: paused, the bars rest and no frame clock runs.
+    val currentHeights = if (isPlaying) {
     val infiniteTransition = rememberInfiniteTransition(label = "equalizer")
 
     val bar1 by infiniteTransition.animateFloat(
@@ -172,7 +175,8 @@ fun AudioEqualizerVisualizer(
         label = "bar4",
     )
 
-    val currentHeights = if (isPlaying) listOf(bar1, bar2, bar3, bar4) else listOf(0.25f, 0.25f, 0.25f, 0.25f)
+    listOf(bar1, bar2, bar3, bar4)
+    } else listOf(0.25f, 0.25f, 0.25f, 0.25f)
 
     Row(
         modifier = modifier.height(14.dp),
@@ -418,10 +422,10 @@ fun OneUi9PillScrubber(
     val livePosition = rememberLivePosition(media)
     val duration = media.duration.coerceAtLeast(1L)
     val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    val effectiveFraction = if (isSeeking) seekFraction else progressFraction
-    val displayPosition = if (isSeeking) (seekFraction * duration).toLong() else livePosition
+    val drag = rememberSeekDrag(media)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val effectiveFraction = if (drag.active) drag.fraction else progressFraction
+    val displayPosition = if (drag.active) (drag.fraction * duration).toLong() else livePosition
 
     Column(modifier = modifier.fillMaxWidth()) {
         Box(
@@ -434,28 +438,33 @@ fun OneUi9PillScrubber(
                         // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
                         down.consume()
                         val w = size.width.toFloat().coerceAtLeast(1f)
-                        isSeeking = true
-                        seekFraction = (down.position.x / w).coerceIn(0f, 1f)
+                        drag.dragging = true
+                        drag.fraction = (down.position.x / w).coerceIn(0f, 1f)
                         haptics.segmentTick()
-                        var lastStep = (seekFraction * 20).toInt()
+                        var lastStep = (drag.fraction * 20).toInt()
 
+                        // finally: a cancelled drag (track change, lost pointer) must not freeze the bar.
+                        try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) {
-                                val finalMs = (seekFraction * duration).toLong()
+                                val finalMs = (drag.fraction * duration).toLong()
                                 haptics.sheetDetent()
-                                onSeek(finalMs)
-                                isSeeking = false
+                                currentOnSeek(finalMs)
+                                drag.release()
                                 break
                             }
                             change.consume()
-                            seekFraction = (change.position.x / w).coerceIn(0f, 1f)
-                            val step = (seekFraction * 20).toInt()
+                            drag.fraction = (change.position.x / w).coerceIn(0f, 1f)
+                            val step = (drag.fraction * 20).toInt()
                             if (step != lastStep) {
                                 haptics.segmentTick()
                                 lastStep = step
                             }
+                        }
+                        } finally {
+                            drag.dragging = false
                         }
                     }
                 },
@@ -582,6 +591,8 @@ fun OneUi9InlineVolumeSlider(
                         haptics.segmentTick()
                         var lastStep = newVol
 
+                        // finally: a cancelled drag must not leave the slider deaf to volume keys.
+                        try {
                         while (true) {
                             val event = awaitPointerEvent()
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
@@ -598,6 +609,9 @@ fun OneUi9InlineVolumeSlider(
                                 haptics.segmentTick()
                                 lastStep = v
                             }
+                        }
+                        } finally {
+                            isDragging = false
                         }
                     }
                 },
@@ -665,35 +679,30 @@ fun OneUi9MediaCard(
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
 
     val fallbackColor = MaterialTheme.colorScheme.surfaceVariant
-    val dominantColor by produceState(initialValue = fallbackColor, key1 = media.albumArt) {
-        value = if (media.albumArt == null) {
-            fallbackColor
+    // One Palette pass for both colors. The fallback goes in as toArgb(): Color.value.toInt() is
+    // 0 (transparent), which made the accent (play button, scrubber) invisible on grey artwork.
+    val artColors by produceState(initialValue = fallbackColor to fallbackColor, media.albumArt, fallbackColor) {
+        val art = media.albumArt
+        value = if (art == null) {
+            fallbackColor to fallbackColor
         } else {
-            withContext(Dispatchers.IO) {
-                val palette = Palette.from(media.albumArt).generate()
-                val argb = palette.getDarkVibrantColor(
-                    palette.getVibrantColor(
-                        palette.getMutedColor(fallbackColor.value.toInt())
-                    )
-                )
-                Color(argb)
+            withContext(Dispatchers.Default) {
+                try {
+                    val palette = Palette.from(art).generate()
+                    val fallbackArgb = fallbackColor.toArgb()
+                    val light = palette.getLightVibrantColor(palette.getVibrantColor(fallbackArgb))
+                    // No vibrant swatch: the fallback itself, so the white accent below kicks in.
+                    Color(palette.getDarkVibrantColor(palette.getVibrantColor(palette.getMutedColor(fallbackArgb)))) to
+                        (if (light == fallbackArgb) fallbackColor else Color(light))
+                } catch (_: Exception) {
+                    // Recycled or hardware bitmap: keep the theme colors rather than crash the shade.
+                    fallbackColor to fallbackColor
+                }
             }
         }
     }
-
-    val lightAccent by produceState(initialValue = fallbackColor, key1 = media.albumArt) {
-        value = if (media.albumArt == null) {
-            fallbackColor
-        } else {
-            withContext(Dispatchers.IO) {
-                val palette = Palette.from(media.albumArt).generate()
-                val argb = palette.getLightVibrantColor(
-                    palette.getVibrantColor(fallbackColor.value.toInt())
-                )
-                Color(argb)
-            }
-        }
-    }
+    val dominantColor = artColors.first
+    val lightAccent = artColors.second
 
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
     val animatedSurface by animateColorAsState(
@@ -726,14 +735,8 @@ fun OneUi9MediaCard(
         }
     }
 
-    val appIconBitmap = remember(media.packageName) {
-        try {
-            val d = context.packageManager.getApplicationIcon(media.packageName)
-            d.toBitmap(48, 48, android.graphics.Bitmap.Config.ARGB_8888)
-        } catch (_: Exception) {
-            null
-        }
-    }
+    // Cached and loaded off the main thread (was a PackageManager decode on the main thread).
+    val appIconBitmap = rememberAppIcon(media.packageName, 48)
 
     Box(
         modifier = modifier
@@ -899,7 +902,7 @@ fun OneUi9MediaCard(
                     ) {
                         if (appIconBitmap != null) {
                             Image(
-                                bitmap = appIconBitmap.asImageBitmap(),
+                                bitmap = appIconBitmap,
                                 contentDescription = null,
                                 modifier = Modifier
                                     .size(18.dp)
@@ -1283,14 +1286,6 @@ fun NothingMediaCard(
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
     var isLiked by remember(media.title + media.artist) { mutableStateOf(false) }
 
-    val livePosition = rememberLivePosition(media)
-    val duration = media.duration.coerceAtLeast(1L)
-    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    val effectiveFraction = if (isSeeking) seekFraction else progressFraction
-    val displayPosition = if (isSeeking) (seekFraction * duration).toLong() else livePosition
-
     val cardShape = RoundedCornerShape(16.dp)
 
     Surface(
@@ -1491,92 +1486,7 @@ fun NothingMediaCard(
 
                 // Nothing Wireframe Scrubber with Red Playhead Dot
                 if (media.duration > 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(media.duration) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
-                                    down.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    isSeeking = true
-                                    seekFraction = (down.position.x / w).coerceIn(0f, 1f)
-                                    haptics.lightTap()
-                                    var lastStep = (seekFraction * 20).toInt()
-
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) {
-                                            val finalMs = (seekFraction * duration).toLong()
-                                            haptics.sheetDetent()
-                                            onSeek(finalMs)
-                                            isSeeking = false
-                                            break
-                                        }
-                                        change.consume()
-                                        seekFraction = (change.position.x / w).coerceIn(0f, 1f)
-                                        val step = (seekFraction * 20).toInt()
-                                        if (step != lastStep) {
-                                            haptics.lightTap()
-                                            lastStep = step
-                                        }
-                                    }
-                                }
-                            }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(20.dp),
-                            contentAlignment = Alignment.CenterStart,
-                        ) {
-                            // Inactive line
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(2.5.dp)
-                                    .background(Color.White.copy(alpha = 0.20f))
-                            )
-                            // Active line
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
-                                    .height(2.5.dp)
-                                    .background(Color.White.copy(alpha = 0.90f))
-                            )
-                            // Signature Nothing Red Playhead Dot
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterEnd)
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(0xFFD71920))
-                                )
-                            }
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = formatMs(displayPosition),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
-                                color = Color.White.copy(alpha = 0.60f),
-                            )
-                            Text(
-                                text = formatMs(media.duration),
-                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
-                                color = Color.White.copy(alpha = 0.60f),
-                            )
-                        }
-                    }
+                    NothingScrubber(media, onSeek, haptics)
                 }
 
                 // Nothing Transport Row
@@ -1641,6 +1551,114 @@ fun NothingMediaCard(
     }
 }
 
+/** The Nothing card's scrubber. The live position is read here, so its 1 s tick redraws only the bar and the times. */
+@Composable
+private fun NothingScrubber(
+    media: MediaState,
+    onSeek: (Long) -> Unit,
+    haptics: SuperHaptics,
+) {
+    val livePosition = rememberLivePosition(media)
+    val duration = media.duration.coerceAtLeast(1L)
+    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
+    val drag = rememberSeekDrag(media)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val effectiveFraction = if (drag.active) drag.fraction else progressFraction
+    val displayPosition = if (drag.active) (drag.fraction * duration).toLong() else livePosition
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(media.duration) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                    down.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    drag.dragging = true
+                    drag.fraction = (down.position.x / w).coerceIn(0f, 1f)
+                    haptics.lightTap()
+                    var lastStep = (drag.fraction * 20).toInt()
+
+                    // finally: a cancelled drag (track change, lost pointer) must not freeze the bar.
+                    try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            val finalMs = (drag.fraction * duration).toLong()
+                            haptics.sheetDetent()
+                            currentOnSeek(finalMs)
+                            drag.release()
+                            break
+                        }
+                        change.consume()
+                        drag.fraction = (change.position.x / w).coerceIn(0f, 1f)
+                        val step = (drag.fraction * 20).toInt()
+                        if (step != lastStep) {
+                            haptics.lightTap()
+                            lastStep = step
+                        }
+                    }
+                    } finally {
+                        drag.dragging = false
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            // Inactive line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.5.dp)
+                    .background(Color.White.copy(alpha = 0.20f))
+            )
+            // Active line
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
+                    .height(2.5.dp)
+                    .background(Color.White.copy(alpha = 0.90f))
+            )
+            // Signature Nothing Red Playhead Dot
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFFD71920))
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatMs(displayPosition),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
+                color = Color.White.copy(alpha = 0.60f),
+            )
+            Text(
+                text = formatMs(media.duration),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp, letterSpacing = 0.6.sp),
+                color = Color.White.copy(alpha = 0.60f),
+            )
+        }
+    }
+}
+
 /**
  * Cyberpunk 2077 HUD Media Player Card.
  * High-tech aesthetic with chamfered geometry, glowing neon cyan/magenta borders,
@@ -1660,14 +1678,6 @@ fun CyberpunkMediaCard(
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
     var isLiked by remember(media.title + media.artist) { mutableStateOf(false) }
-
-    val livePosition = rememberLivePosition(media)
-    val duration = media.duration.coerceAtLeast(1L)
-    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    val effectiveFraction = if (isSeeking) seekFraction else progressFraction
-    val displayPosition = if (isSeeking) (seekFraction * duration).toLong() else livePosition
 
     val cardShape = ChamferedCornerShape(12.dp)
 
@@ -1869,88 +1879,7 @@ fun CyberpunkMediaCard(
 
                 // Cyberpunk Segmented Neon Progress Bar
                 if (media.duration > 0) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .pointerInput(media.duration) {
-                                awaitEachGesture {
-                                    val down = awaitFirstDown(requireUnconsumed = false)
-                                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
-                                    down.consume()
-                                    val w = size.width.toFloat().coerceAtLeast(1f)
-                                    isSeeking = true
-                                    seekFraction = (down.position.x / w).coerceIn(0f, 1f)
-                                    haptics.sliderTick()
-                                    var lastStep = (seekFraction * 20).toInt()
-
-                                    while (true) {
-                                        val event = awaitPointerEvent()
-                                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                        if (!change.pressed) {
-                                            val finalMs = (seekFraction * duration).toLong()
-                                            haptics.sheetDetent()
-                                            onSeek(finalMs)
-                                            isSeeking = false
-                                            break
-                                        }
-                                        change.consume()
-                                        seekFraction = (change.position.x / w).coerceIn(0f, 1f)
-                                        val step = (seekFraction * 20).toInt()
-                                        if (step != lastStep) {
-                                            haptics.sliderTick()
-                                            lastStep = step
-                                        }
-                                    }
-                                }
-                            }
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(6.dp)
-                                .clip(ChamferedCornerShape(2.dp))
-                                .background(Color(0xFF141F30)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
-                                    .fillMaxHeight()
-                                    .clip(ChamferedCornerShape(2.dp))
-                                    .background(
-                                        Brush.horizontalGradient(
-                                            listOf(
-                                                Color(0xFF00F0FF),
-                                                Color(0xFFFF007F),
-                                            )
-                                        )
-                                    )
-                            )
-                        }
-
-                        Spacer(Modifier.height(4.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Text(
-                                text = "[POS: ${formatMs(displayPosition)}]",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                ),
-                                color = Color(0xFF00F0FF).copy(alpha = 0.80f),
-                            )
-                            Text(
-                                text = "[DUR: ${formatMs(media.duration)}]",
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontFamily = FontFamily.Monospace,
-                                    fontSize = 10.sp,
-                                ),
-                                color = Color(0xFFFF007F).copy(alpha = 0.80f),
-                            )
-                        }
-                    }
+                    CyberpunkScrubber(media, onSeek, haptics)
                 }
 
                 // Cyberpunk Transport Row
@@ -2025,6 +1954,110 @@ fun CyberpunkMediaCard(
     }
 }
 
+/** The Cyberpunk card's progress bar. The live position is read here, so its 1 s tick redraws only the bar and the times. */
+@Composable
+private fun CyberpunkScrubber(
+    media: MediaState,
+    onSeek: (Long) -> Unit,
+    haptics: SuperHaptics,
+) {
+    val livePosition = rememberLivePosition(media)
+    val duration = media.duration.coerceAtLeast(1L)
+    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
+    val drag = rememberSeekDrag(media)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val effectiveFraction = if (drag.active) drag.fraction else progressFraction
+    val displayPosition = if (drag.active) (drag.fraction * duration).toLong() else livePosition
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(media.duration) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                    down.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    drag.dragging = true
+                    drag.fraction = (down.position.x / w).coerceIn(0f, 1f)
+                    haptics.sliderTick()
+                    var lastStep = (drag.fraction * 20).toInt()
+
+                    // finally: a cancelled drag (track change, lost pointer) must not freeze the bar.
+                    try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            val finalMs = (drag.fraction * duration).toLong()
+                            haptics.sheetDetent()
+                            currentOnSeek(finalMs)
+                            drag.release()
+                            break
+                        }
+                        change.consume()
+                        drag.fraction = (change.position.x / w).coerceIn(0f, 1f)
+                        val step = (drag.fraction * 20).toInt()
+                        if (step != lastStep) {
+                            haptics.sliderTick()
+                            lastStep = step
+                        }
+                    }
+                    } finally {
+                        drag.dragging = false
+                    }
+                }
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp)
+                .clip(ChamferedCornerShape(2.dp))
+                .background(Color(0xFF141F30)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(fraction = effectiveFraction.coerceIn(0f, 1f))
+                    .fillMaxHeight()
+                    .clip(ChamferedCornerShape(2.dp))
+                    .background(
+                        Brush.horizontalGradient(
+                            listOf(
+                                Color(0xFF00F0FF),
+                                Color(0xFFFF007F),
+                            )
+                        )
+                    )
+            )
+        }
+
+        Spacer(Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = "[POS: ${formatMs(displayPosition)}]",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                ),
+                color = Color(0xFF00F0FF).copy(alpha = 0.80f),
+            )
+            Text(
+                text = "[DUR: ${formatMs(media.duration)}]",
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontSize = 10.sp,
+                ),
+                color = Color(0xFFFF007F).copy(alpha = 0.80f),
+            )
+        }
+    }
+}
+
 /**
  * Pure Material 3 Media Player Card.
  */
@@ -2040,7 +2073,6 @@ fun PureMaterialMediaCard(
     onToggleCollapse: () -> Unit = {},
 ) {
     val context = LocalContext.current
-    val livePosition = rememberLivePosition(media)
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
     val cardShape = RoundedCornerShape(24.dp)
 
@@ -2111,26 +2143,7 @@ fun PureMaterialMediaCard(
             }
 
             if (media.duration > 0) {
-                var isSeeking by remember { mutableStateOf(false) }
-                var seekPreview by remember { mutableFloatStateOf(livePosition.toFloat()) }
-                LaunchedEffect(livePosition) {
-                    if (!isSeeking) seekPreview = livePosition.toFloat()
-                }
-
-                com.supershade.ui.components.StateSlider(
-                    value = if (isSeeking) seekPreview else livePosition.toFloat().coerceIn(0f, media.duration.toFloat()),
-                    onValueChange = {
-                        seekPreview = it
-                        isSeeking = true
-                    },
-                    onValueChangeFinished = {
-                        haptics.sheetDetent()
-                        onSeek(seekPreview.toLong())
-                        isSeeking = false
-                    },
-                    valueRange = 0f..media.duration.toFloat(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                PureMaterialSeekBar(media, onSeek, haptics)
             }
 
             Row(
@@ -2167,6 +2180,35 @@ fun PureMaterialMediaCard(
             }
         }
     }
+}
+
+/** The Pure Material card's slider. The live position is read here, so its 1 s tick redraws only the slider. */
+@Composable
+private fun PureMaterialSeekBar(
+    media: MediaState,
+    onSeek: (Long) -> Unit,
+    haptics: SuperHaptics,
+) {
+    val livePosition = rememberLivePosition(media)
+    val drag = rememberSeekDrag(media)
+    val duration = media.duration.toFloat()
+    com.supershade.ui.components.StateSlider(
+        value = if (drag.active) drag.fraction * duration else livePosition.toFloat().coerceIn(0f, duration),
+        onValueChange = {
+            drag.fraction = it / duration
+            drag.dragging = true
+        },
+        onValueChangeFinished = {
+            // Only after a drag: a stale fraction from an earlier drag must not seek.
+            if (drag.dragging) {
+                haptics.sheetDetent()
+                onSeek((drag.fraction * duration).toLong())
+                drag.release()
+            }
+        },
+        valueRange = 0f..duration,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
 
 /**

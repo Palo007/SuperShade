@@ -105,6 +105,7 @@ import androidx.compose.runtime.LaunchedEffect
 import com.supershade.viewmodel.ShadePull
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -1777,12 +1778,18 @@ fun ShadeRoot(
             }
 
             // In-shade Tile Detail Sheet (Flashlight multi-level control, Wi-Fi details, Bluetooth devices)
+            // Keep the last detail so the close animation still has a sheet to slide out.
+            var lastTileDetail by remember { mutableStateOf(state.activeTileDetail) }
+            val tileDetailNow = state.activeTileDetail
+            if (tileDetailNow != null && tileDetailNow != lastTileDetail) {
+                SideEffect { lastTileDetail = tileDetailNow }
+            }
             AnimatedVisibility(
                 visible = state.activeTileDetail != null,
                 enter = slideInVertically(spring(dampingRatio = 0.82f, stiffness = 420f)) { it } + fadeIn(tween(160)),
                 exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140)),
             ) {
-                state.activeTileDetail?.let { detail ->
+                (state.activeTileDetail ?: lastTileDetail)?.let { detail ->
                     QuickTileDetailSheet(
                         detailState = detail,
                         onDismiss = { viewModel.closeTileDetail() },

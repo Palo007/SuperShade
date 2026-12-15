@@ -54,7 +54,9 @@ fun HideableMediaCard(
     val theme = LocalShadeTheme.current
     // Keyed by player: a fresh card (after Undo or another app) starts at rest.
     val swipeState = rememberFluidSwipeState(media.packageName)
-    var menuOpen by remember { mutableStateOf(false) }
+    // Also keyed by player: if another player takes the card, an open menu closes instead of
+    // "Always hide" turning into the other app under the finger.
+    var menuOpen by remember(media.packageName) { mutableStateOf(false) }
     // Force stop asks for a second tap (as on notification cards).
     var confirmStop by remember(media.packageName) { mutableStateOf(false) }
     val appStopper = com.supershade.plus.LocalNotificationAppStopper.current

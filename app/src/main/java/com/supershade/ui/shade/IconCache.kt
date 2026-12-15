@@ -63,8 +63,10 @@ fun rememberAppIcon(packageName: String, sizePx: Int = 48): ImageBitmap? {
     val context = LocalContext.current
     val icon by produceState(IconCache.cachedApp(packageName, sizePx), packageName, sizePx) {
         // Not gated on value == null: produceState keeps the previous key's bitmap when its keys change.
-        value = IconCache.cachedApp(packageName, sizePx)
-            ?: withContext(Dispatchers.IO) { IconCache.loadApp(context, packageName, sizePx) }
+        // Drop the old app's icon at once (blank until loaded) rather than show it on the new one.
+        val cached = IconCache.cachedApp(packageName, sizePx)
+        value = cached
+        if (cached == null) value = withContext(Dispatchers.IO) { IconCache.loadApp(context, packageName, sizePx) }
     }
     return icon
 }

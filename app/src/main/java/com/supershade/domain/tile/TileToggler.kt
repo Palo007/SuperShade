@@ -10,8 +10,10 @@ import com.supershade.settings.ShadeSettings
 import com.supershade.shizuku.StatusBarGovernor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class TileToggler(
     private val context: Context,
@@ -20,7 +22,9 @@ class TileToggler(
     private val settings: ShadeSettings? = null,
     private val audioRepo: com.supershade.domain.audio.AudioRepository? = null,
 ) {
-    private val coroutineScope = CoroutineScope(Dispatchers.IO)
+    // SupervisorJob: one failed launch (a DataStore write error, say) must not cancel the scope,
+    // which would silently stop the torch level collector and every later launch.
+    private val coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var preferredTorchLevel: Int = 3
     private val a11yTiles = AccessibilityTileLauncher(context)
 
@@ -61,8 +65,15 @@ class TileToggler(
         // Optimistically update visual state immediately so touch feels instant
         tileRepo?.setTileActiveOptimistic(tile.id, newState)
 
+        // The rest makes binder calls (settings, audio, camera, package manager) and polls the
+        // state in verifyAfterAct: off the main thread, where the tap arrives.
+        withContext(Dispatchers.IO) { actOnTile(tile, action, newState, before) }
+    }
+
+    private suspend fun actOnTile(tile: TileDefinition, action: TileAction, newState: Boolean, before: Int) {
         try {
-            val a11yService = a11yTiles.serviceForTile(tile.componentName)
+            // Only another app's tile can belong to an accessibility service.
+            val a11yService = if (action == TileAction.APP_TILE) a11yTiles.serviceForTile(tile.componentName) else null
             if (a11yService != null) {
                 // Accessibility service tiles (Select to Speak...): SystemUI drops click-tile for them
                 // while its panel is closed, so start the service's shortcut directly.
@@ -130,7 +141,7 @@ class TileToggler(
                 } else {
                     launchWriteSettingsOrSettings(tile)
                 }
-                tileRepo?.reload()
+                tileRepo?.refreshActiveStates()
             }
 
             // Do Not Disturb: direct NotificationManager or NotificationCollector listener
@@ -177,7 +188,7 @@ class TileToggler(
                         openSettings(tile)
                     }
                 }
-                tileRepo?.reload()
+                tileRepo?.refreshActiveStates()
             }
 
             // Battery / Power Saver mode. Verified (and, on Samsung, redirected to the power mode
@@ -331,8 +342,8 @@ class TileToggler(
                 if (governor.canRunPrivileged) {
                     governor.setAlwaysOnDisplay(newState)
                 } else {
-                    val component = tile.componentName ?: tile.id
-                    governor.clickTile(component)
+                    // clickTile needs Shizuku too, so without it the tap did nothing.
+                    openSettings(tile)
                 }
             }
 
@@ -366,7 +377,7 @@ class TileToggler(
                 } else {
                     launchWriteSettingsOrSettings(tile)
                 }
-                tileRepo?.reload()
+                tileRepo?.refreshActiveStates()
             }
 
             // Anything else (vendor built-ins): click the SystemUI tile, which only works through Shizuku
@@ -430,17 +441,30 @@ class TileToggler(
         }
     }
 
+    /**
+     * The first camera with a flash and its max torch strength (1 = no levels). Looked up once:
+     * each lookup was several camera service binder calls, and two of the callers run on Main.
+     */
+    @Volatile private var cachedTorchCamera: Pair<String, Int>? = null
+
+    private fun torchCamera(cm: CameraManager): Pair<String, Int>? {
+        cachedTorchCamera?.let { return it }
+        val cameraId = cm.cameraIdList.firstOrNull { id ->
+            cm.getCameraCharacteristics(id)
+                .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+        } ?: return null
+        val maxStrength = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            cm.getCameraCharacteristics(cameraId).get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+        } else 1
+        return (cameraId to maxStrength).also { cachedTorchCamera = it }
+    }
+
     private fun toggleFlashlight(on: Boolean) {
         try {
             val cm = context.getSystemService(CameraManager::class.java)
-            val cameraId = cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return
+            val (cameraId, maxStrength) = torchCamera(cm) ?: return
 
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                val chars = cm.getCameraCharacteristics(cameraId)
-                val maxStrength = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
                 if (maxStrength > 1) {
                     if (on) {
                         val level = preferredTorchLevel.coerceIn(1, maxStrength)
@@ -455,20 +479,17 @@ class TileToggler(
         } catch (_: Exception) {}
     }
 
-    fun setTorchStrength(level: Int) {
+    /** Saves [level] as the torch strength; with [apply], also lights the torch at that level now. */
+    fun setTorchStrength(level: Int, apply: Boolean = true) {
         preferredTorchLevel = level
         settings?.let { s ->
             coroutineScope.launch { s.setTorchStrengthLevel(level) }
         }
+        if (!apply) return
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return
         try {
             val cm = context.getSystemService(CameraManager::class.java)
-            val cameraId = cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return
-            val chars = cm.getCameraCharacteristics(cameraId)
-            val maxStrength = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            val (cameraId, maxStrength) = torchCamera(cm) ?: return
             if (maxStrength > 1) {
                 val clamped = level.coerceIn(1, maxStrength)
                 cm.turnOnTorchWithStrengthLevel(cameraId, clamped)
@@ -480,12 +501,7 @@ class TileToggler(
         if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU) return 1
         return try {
             val cm = context.getSystemService(CameraManager::class.java)
-            val cameraId = cm.cameraIdList.firstOrNull { id ->
-                cm.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            } ?: return 1
-            cm.getCameraCharacteristics(cameraId)
-                .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            torchCamera(cm)?.second ?: 1
         } catch (_: Exception) {
             1
         }

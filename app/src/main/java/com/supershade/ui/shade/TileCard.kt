@@ -354,7 +354,10 @@ fun TileCard(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    val resolvedIcon = tileIcon(tile.id, tile.isActive, tile.subtitle)
+                    // Remembered: color/corner/dot animations read in this scope recompose it every frame.
+                    val resolvedIcon = remember(tile.id, tile.isActive, tile.subtitle) {
+                        tileIcon(tile.id, tile.isActive, tile.subtitle)
+                    }
                     if (resolvedIcon != Icons.Filled.Widgets) {
                     Icon(
                         imageVector = resolvedIcon,
@@ -418,15 +421,16 @@ fun TileCard(
                     TileSize.COMFORTABLE -> if (columns >= 5) 9.5.sp else 12.sp
                     TileSize.STANDARD   -> if (columns >= 5) 8.5.sp else 10.5.sp
                 }
-                val rawLabel = tile.label.ifBlank { humanizeTileLabel(tile.id) }
+                val rawLabel = remember(tile.label, tile.id) { tile.label.ifBlank { humanizeTileLabel(tile.id) } }
+                val idKey = remember(tile.id) { tile.id.lowercase() }
                 val displayLabel = when {
-                    tile.id.lowercase().contains("rotation") -> if (tile.isActive) "Auto rotate" else "Portrait"
-                    tile.id.lowercase().contains("mute") || tile.id.lowercase().contains("sound") -> tile.subtitle ?: rawLabel
+                    idKey.contains("rotation") -> if (tile.isActive) "Auto rotate" else "Portrait"
+                    idKey.contains("mute") || idKey.contains("sound") -> tile.subtitle ?: rawLabel
                     else -> rawLabel
                 }
                 val displaySubtitle = when {
-                    tile.id.lowercase().contains("rotation") -> null
-                    tile.id.lowercase().contains("mute") || tile.id.lowercase().contains("sound") -> null
+                    idKey.contains("rotation") -> null
+                    idKey.contains("mute") || idKey.contains("sound") -> null
                     else -> tile.subtitle
                 }
                 val formattedLabel = when (theme) {

@@ -71,6 +71,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -267,10 +268,8 @@ fun QuickTileDetailSheet(
                             if (!detailState.isActive) haptics.tileToggleOn() else haptics.tileToggleOff()
                             onToggleTorch()
                         },
-                        onLevelChange = { level ->
-                            haptics.sliderTick()
-                            onSetTorchStrength(level)
-                        },
+                        // The slider and the level chips tick themselves; a second tick here doubled it.
+                        onLevelChange = onSetTorchStrength,
                     )
                 }
                 TileDetailType.WIFI -> {
@@ -417,7 +416,8 @@ private fun FlashlightDetailContent(
                 com.supershade.ui.components.StateSlider(
                     value = torchLevel.toFloat(),
                     onValueChange = {
-                        val newLevel = it.toInt()
+                        // Snapped float steps can land on 2.9999; truncating would pick the level below.
+                        val newLevel = it.roundToInt()
                         if (newLevel != torchLevel) {
                             haptics.sliderTick()
                             onLevelChange(newLevel)
@@ -600,12 +600,14 @@ private fun BluetoothDetailContent(
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
 
-    val bondedDevices = remember {
+    // Names read once: BluetoothDevice.getName() is a binder call, and it used to run for every
+    // device on each recomposition (plus once per comparison while sorting).
+    val bondedDevices: List<String> = remember {
         try {
             val bm = context.getSystemService(android.bluetooth.BluetoothManager::class.java)
-            bm?.adapter?.bondedDevices?.toList()?.sortedBy {
-                try { it.name.orEmpty() } catch (_: SecurityException) { "" }
-            } ?: emptyList()
+            bm?.adapter?.bondedDevices?.map { device ->
+                try { device.name ?: "Bluetooth Device" } catch (_: SecurityException) { "Bluetooth Device" }
+            }?.sorted() ?: emptyList()
         } catch (_: SecurityException) {
             emptyList()
         } catch (_: Exception) {
@@ -669,8 +671,7 @@ private fun BluetoothDetailContent(
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
-                    bondedDevices.take(4).forEach { device ->
-                        val dName = try { device.name ?: "Bluetooth Device" } catch (_: SecurityException) { "Bluetooth Device" }
+                    bondedDevices.take(4).forEach { dName ->
                         val isCurrent = dName.equals(deviceName, ignoreCase = true)
                         Surface(
                             onClick = {
@@ -1083,6 +1084,9 @@ private fun VolumeStreamRow(
     haptics: SuperHaptics,
 ) {
     val shadeTheme = LocalShadeTheme.current
+    // The gesture coroutine below is keyed on (max, enabled) only, so it must read the live values.
+    val latestCurrent by rememberUpdatedState(current)
+    val latestOnVolumeChange by rememberUpdatedState(onVolumeChange)
     val pct = if (max > 0) (current * 100 / max).coerceIn(0, 100) else 0
     val progress = if (max > 0) (current.toFloat() / max).coerceIn(0f, 1f) else 0f
     val animatedProgress by animateFloatAsState(
@@ -1127,14 +1131,14 @@ private fun VolumeStreamRow(
                     if (!enabled || max <= 0) return@pointerInput
                     awaitEachGesture {
                         val down = awaitFirstDown()
-                        var currentVol = current
+                        var currentVol = latestCurrent
                         val update = { x: Float ->
                             val ratio = (x / size.width).coerceIn(0f, 1f)
                             val targetVol = (ratio * max).roundToInt()
                             if (targetVol != currentVol) {
                                 haptics.segmentTick()
                                 currentVol = targetVol
-                                onVolumeChange(targetVol)
+                                latestOnVolumeChange(targetVol)
                             }
                         }
                         update(down.position.x)

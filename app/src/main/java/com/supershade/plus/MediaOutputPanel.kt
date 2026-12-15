@@ -354,9 +354,11 @@ private fun MediaOutputCard(
                 horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 val art = media.albumArt
-                if (art != null && !art.isRecycled) {
+                // Kept per bitmap: the card recomposes on every volume change.
+                val artImage = remember(art) { art?.takeIf { !it.isRecycled }?.asImageBitmap() }
+                if (artImage != null) {
                     Image(
-                        bitmap = art.asImageBitmap(),
+                        bitmap = artImage,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(60.dp).clip(RoundedCornerShape(18.dp)),

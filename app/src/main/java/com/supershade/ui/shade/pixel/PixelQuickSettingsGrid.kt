@@ -29,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -190,6 +191,7 @@ fun PixelQuickSettingsGrid(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     rowTiles.forEach { tile ->
+                        key(tile.id) {
                         Box(modifier = Modifier.weight(1f)) {
                             PixelTilePill(
                                 tile = tile,
@@ -197,6 +199,7 @@ fun PixelQuickSettingsGrid(
                                 onLongClick = onTileLongClick?.let { cb -> { cb(tile) } },
                                 isEditing = false,
                             )
+                        }
                         }
                     }
                     if (rowTiles.size < 2) {

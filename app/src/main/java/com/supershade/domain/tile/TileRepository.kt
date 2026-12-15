@@ -12,20 +12,25 @@ import android.nfc.NfcAdapter
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.app.NotificationManager
 import com.supershade.settings.ShadeSettings
 import com.supershade.shizuku.StatusBarGovernor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -61,6 +66,26 @@ class TileRepository(
 
     @Volatile private var torchEnabled = false
 
+    // Loads and state refreshes each run one at a time; requests made meanwhile fold into one
+    // more run. Before, every reload/broadcast started its own job: a burst of volume broadcasts
+    // ran many full refreshes (each one a `cmd wifi status` for the Wi-Fi name), and a slow,
+    // older load could finish last and put back an outdated tile list.
+    private val loadRequests = Channel<Unit>(Channel.CONFLATED)
+    private val stateRequests = Channel<Unit>(Channel.CONFLATED)
+
+    /** Whether the shade is showing; system broadcasts skip the refresh while it's closed. */
+    @Volatile private var shadeOpen = true
+
+    /** sysui_qs_tiles read through Shizuku, reused until it changes (or [SYSTEM_TILES_TTL_MS]). */
+    @Volatile private var systemTilesRaw = ""
+    @Volatile private var systemTilesAt = 0L
+    /** When the list last changed; a fetch that started before that is stale. */
+    @Volatile private var systemTilesChangedAt = 0L
+
+    /** Icon and PackageManager label per tile token; cleared when any app is installed or changed. */
+    private class AppTileLook(val icon: androidx.compose.ui.graphics.ImageBitmap?, val label: String?)
+    private val lookCache = java.util.concurrent.ConcurrentHashMap<String, AppTileLook>()
+
     init {
         // Track torch state without polling so the flashlight tile stays accurate
         try {
@@ -68,9 +93,11 @@ class TileRepository(
             cm.registerTorchCallback(object : CameraManager.TorchCallback() {
                 override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
                     torchEnabled = enabled
-                    _tiles.value = _tiles.value.map { tile ->
-                        if (tileActionFor(tile.id) == TileAction.FLASHLIGHT) tile.copy(isActive = enabled)
-                        else tile
+                    _tiles.update { list ->
+                        list.map { tile ->
+                            if (tileActionFor(tile.id, tile.componentName) == TileAction.FLASHLIGHT) tile.copy(isActive = enabled)
+                            else tile
+                        }
                     }
                 }
             }, Handler(Looper.getMainLooper()))
@@ -90,7 +117,7 @@ class TileRepository(
             }
             val receiver = object : android.content.BroadcastReceiver() {
                 override fun onReceive(c: Context?, intent: android.content.Intent?) {
-                    scope.launch { updateActiveStates() }
+                    onSystemStateChanged()
                 }
             }
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
@@ -106,45 +133,129 @@ class TileRepository(
                 false,
                 object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
                     override fun onChange(selfChange: Boolean) {
-                        scope.launch { updateActiveStates() }
+                        onSystemStateChanged()
                     }
                 }
             )
         } catch (e: Exception) {}
 
-        scope.launch { loadTiles() }
+        // The system tile list only changes when Control Center is edited.
+        try {
+            context.contentResolver.registerContentObserver(
+                Settings.Secure.getUriFor(SYSUI_QS_TILES),
+                false,
+                object : android.database.ContentObserver(Handler(Looper.getMainLooper())) {
+                    override fun onChange(selfChange: Boolean) {
+                        systemTilesChangedAt = SystemClock.elapsedRealtime()
+                    }
+                }
+            )
+        } catch (e: Exception) {}
 
+        // A new or updated app can change a tile's icon or label.
+        try {
+            val filter = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_PACKAGE_ADDED)
+                addAction(android.content.Intent.ACTION_PACKAGE_REPLACED)
+                addAction(android.content.Intent.ACTION_PACKAGE_REMOVED)
+                addAction(android.content.Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            }
+            val receiver = object : android.content.BroadcastReceiver() {
+                override fun onReceive(c: Context?, intent: android.content.Intent?) {
+                    lookCache.clear()
+                }
+            }
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                context.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                context.registerReceiver(receiver, filter)
+            }
+        } catch (e: Exception) {}
+
+        scope.launch {
+            for (request in loadRequests) {
+                try { loadTiles() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+        }
+        scope.launch {
+            for (request in stateRequests) {
+                try { updateActiveStates() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
+            }
+        }
+
+        loadRequests.trySend(Unit)
+
+        // enabledTiles is mapped from the whole DataStore, so it re-emits on every settings write
+        // (a torch slider drag wrote one per step): only an actual change reloads.
         settings?.enabledTiles
-            ?.onEach { loadTiles() }
+            ?.distinctUntilChanged()
+            ?.onEach { loadRequests.trySend(Unit) }
             ?.launchIn(scope)
 
         governor.isCommanderConnected
-            .onEach { connected -> if (connected) loadTiles() }
+            .onEach { connected ->
+                if (connected) {
+                    systemTilesChangedAt = SystemClock.elapsedRealtime()
+                    loadRequests.trySend(Unit)
+                }
+            }
             .launchIn(scope)
     }
 
     /** Public reload entry-point — callers can trigger a fresh fetch. */
     fun reload() {
-        scope.launch { loadTiles() }
+        loadRequests.trySend(Unit)
+    }
+
+    /**
+     * The shade opened or closed. While closed, system broadcasts (volume steps, radio changes...)
+     * don't refresh the tiles: nothing shows them, and opening the shade reloads everything.
+     */
+    fun setShadeOpen(open: Boolean) {
+        shadeOpen = open
+    }
+
+    private fun onSystemStateChanged() {
+        if (shadeOpen) stateRequests.trySend(Unit)
     }
 
     fun setTileActiveOptimistic(id: String, active: Boolean) {
-        _tiles.value = _tiles.value.map { tile ->
-            if (tile.id == id) tile.copy(isActive = active) else tile
+        _tiles.update { list ->
+            list.map { tile -> if (tile.id == id) tile.copy(isActive = active) else tile }
         }
     }
 
     fun refreshActiveStates() {
-        scope.launch { updateActiveStates() }
+        stateRequests.trySend(Unit)
     }
 
     private fun updateActiveStates() {
-        _tiles.value = _tiles.value.map { tile ->
-            tile.copy(
-                isActive = queryTileActiveState(tile.id),
-                subtitle = queryTileSubtitle(tile.id),
-            )
+        // Read the states first, then apply them by id to whatever list is current, so a load
+        // that finished meanwhile isn't replaced by the older list.
+        val states = _tiles.value.associate { tile ->
+            (tile.id to tile.componentName) to
+                (queryTileActiveState(tile.id, tile.componentName) to queryTileSubtitle(tile.id, tile.componentName))
         }
+        _tiles.update { list ->
+            list.map { tile ->
+                val (active, subtitle) = states[tile.id to tile.componentName] ?: return@map tile
+                tile.copy(isActive = active, subtitle = subtitle)
+            }
+        }
+    }
+
+    private suspend fun systemTiles(): String {
+        val now = SystemClock.elapsedRealtime()
+        val cached = systemTilesRaw
+        val at = systemTilesAt
+        if (cached.isNotBlank() && at > systemTilesChangedAt && now - at < SYSTEM_TILES_TTL_MS) return cached
+        val raw = governor.getCurrentTiles()
+        if (raw.isNotBlank()) {
+            systemTilesRaw = raw
+            systemTilesAt = now
+        }
+        return raw
     }
 
     private suspend fun loadTiles() {
@@ -152,7 +263,7 @@ class TileRepository(
         val tokens = if (userConfigured.isNotEmpty()) {
             userConfigured
         } else {
-            val raw = governor.getCurrentTiles()
+            val raw = systemTiles()
             if (raw.isNotBlank()) raw.split(",").map { it.trim() }
             else DEFAULT_TILES
         }
@@ -169,55 +280,17 @@ class TileRepository(
                 else -> null
             }
 
-            var customIcon: androidx.compose.ui.graphics.ImageBitmap? = null
-            // Load real app/service icon if componentName is available
-            if (componentName != null) {
-                try {
-                    val cn = android.content.ComponentName.unflattenFromString(componentName)
-                    if (cn != null) {
-                        val pm = context.packageManager
-                        val serviceInfo = pm.getServiceInfo(cn, 0)
-                        val iconDrawable = serviceInfo.loadIcon(pm) ?: pm.getApplicationIcon(cn.packageName)
-                        customIcon = drawableToImageBitmap(iconDrawable)
-                    }
-                } catch (_: Exception) {
-                    try {
-                        val pkg = if (id.startsWith("custom(") && id.contains("/")) {
-                            id.substringAfter("custom(").substringBefore("/")
-                        } else if (id.contains("/")) id.substringBefore("/") else null
-                        if (pkg != null) {
-                            val pm = context.packageManager
-                            customIcon = drawableToImageBitmap(pm.getApplicationIcon(pkg))
-                        }
-                    } catch (_: Exception) {}
-                }
-            }
+            // PackageManager lookups and the icon bitmap don't change between shade opens: cached.
+            val look = if (componentName != null) {
+                lookCache.getOrPut(token) { resolveAppTileLook(id, componentName) }
+            } else null
+            val customIcon = look?.icon
 
             // Resolve friendly label: KNOWN_TILES -> PackageManager ServiceInfo -> humanizeTileLabel
-            val label = when {
-                known != null -> known.first
-                componentName != null -> {
-                    try {
-                        val cn = android.content.ComponentName.unflattenFromString(componentName)
-                        if (cn != null) {
-                            val pm = context.packageManager
-                            val serviceInfo = pm.getServiceInfo(cn, 0)
-                            val loaded = serviceInfo.loadLabel(pm).toString()
-                            if (loaded.isNotBlank() && !loaded.contains(".") && !loaded.endsWith("TileService") && !loaded.endsWith("Service")) {
-                                loaded
-                            } else {
-                                humanizeTileLabel(if (loaded.isNotBlank()) loaded else componentName)
-                            }
-                        } else humanizeTileLabel(id)
-                    } catch (_: Exception) {
-                        humanizeTileLabel(id)
-                    }
-                }
-                else -> humanizeTileLabel(id)
-            }
+            val label = known?.first ?: look?.label ?: humanizeTileLabel(id)
 
             val capability = known?.second ?: TileCapability.FULL_TOGGLE
-            val isActive = queryTileActiveState(id)
+            val isActive = queryTileActiveState(id, componentName)
             TileDefinition(
                 id = canonical,
                 label = label,
@@ -225,10 +298,48 @@ class TileRepository(
                 capability = capability,
                 componentName = componentName,
                 settingsAction = TILE_SETTINGS_ACTIONS[canonical] ?: TILE_SETTINGS_ACTIONS[id],
-                subtitle = queryTileSubtitle(canonical),
+                subtitle = queryTileSubtitle(canonical, componentName),
                 customIcon = customIcon,
             )
         }
+    }
+
+    /** The real app/service icon and label behind [componentName]; label null means "humanize the id". */
+    private fun resolveAppTileLook(id: String, componentName: String): AppTileLook {
+        val pm = context.packageManager
+        val cn = android.content.ComponentName.unflattenFromString(componentName)
+        val serviceInfo = try { cn?.let { pm.getServiceInfo(it, 0) } } catch (_: Exception) { null }
+
+        var customIcon: androidx.compose.ui.graphics.ImageBitmap? = null
+        var iconFailed = cn != null && serviceInfo == null
+        if (cn != null && serviceInfo != null) {
+            try {
+                val iconDrawable = serviceInfo.loadIcon(pm) ?: pm.getApplicationIcon(cn.packageName)
+                customIcon = drawableToImageBitmap(iconDrawable)
+            } catch (_: Exception) { iconFailed = true }
+        }
+        if (iconFailed) {
+            try {
+                val pkg = if (id.startsWith("custom(") && id.contains("/")) {
+                    id.substringAfter("custom(").substringBefore("/")
+                } else if (id.contains("/")) id.substringBefore("/") else null
+                if (pkg != null) {
+                    customIcon = drawableToImageBitmap(pm.getApplicationIcon(pkg))
+                }
+            } catch (_: Exception) {}
+        }
+
+        val label = if (cn != null && serviceInfo != null) {
+            try {
+                val loaded = serviceInfo.loadLabel(pm).toString()
+                if (loaded.isNotBlank() && !loaded.contains(".") && !loaded.endsWith("TileService") && !loaded.endsWith("Service")) {
+                    loaded
+                } else {
+                    humanizeTileLabel(if (loaded.isNotBlank()) loaded else componentName)
+                }
+            } catch (_: Exception) { null }
+        } else null
+        return AppTileLook(customIcon, label)
     }
 
     private fun drawableToImageBitmap(drawable: android.graphics.drawable.Drawable): androidx.compose.ui.graphics.ImageBitmap? {
@@ -252,14 +363,15 @@ class TileRepository(
 
     fun setTileActive(id: String, active: Boolean) {
         val target = canonicalTileId(id)
-        _tiles.value = _tiles.value.map {
-            if (canonicalTileId(it.id) == target) it.copy(isActive = active) else it
+        _tiles.update { list ->
+            list.map { if (canonicalTileId(it.id) == target) it.copy(isActive = active) else it }
         }
     }
 
-    private fun queryTileSubtitle(id: String): String? {
+    private fun queryTileSubtitle(id: String, componentName: String? = null): String? {
         val key = id.lowercase()
         if (key.startsWith("custom(") || key.contains("/")) return null
+        if (isOtherAppsTile(id, componentName)) return null
         val canon = canonicalTileId(id).lowercase()
         return try {
             when (tileActionFor(id)) {
@@ -351,11 +463,19 @@ class TileRepository(
     /** Current real state of [id], for verifying a toggle took effect. */
     fun readActiveState(id: String): Boolean = queryTileActiveState(id)
 
-    private fun queryTileActiveState(id: String): Boolean {
+    /**
+     * Another app's tile whose service name canonicalized to a built-in id (a torch app's
+     * "FlashlightTileService" becomes "flashlight"): it must not show the built-in's state.
+     */
+    private fun isOtherAppsTile(id: String, componentName: String?): Boolean =
+        componentName != null && tileActionFor(id, componentName) == TileAction.APP_TILE
+
+    private fun queryTileActiveState(id: String, componentName: String? = null): Boolean {
         val key = id.lowercase()
         // Other apps' tiles: their state lives in their own TileService, which SuperShade can't read.
         // Matching words inside the component name ("data", "bt", "sync"...) gave them random states.
         if (key.startsWith("custom(") || key.contains("/")) return false
+        if (isOtherAppsTile(id, componentName)) return false
         return try {
             when (tileActionFor(id)) {
                 TileAction.PAPER_MODE -> {
@@ -434,5 +554,11 @@ class TileRepository(
         } catch (e: Exception) {
             false
         }
+    }
+
+    private companion object {
+        const val SYSUI_QS_TILES = "sysui_qs_tiles"
+        /** Fallback in case the change observer for the system tile list never fires. */
+        const val SYSTEM_TILES_TTL_MS = 60_000L
     }
 }

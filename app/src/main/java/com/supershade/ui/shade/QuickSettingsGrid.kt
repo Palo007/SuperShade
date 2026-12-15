@@ -48,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -390,6 +391,7 @@ fun QuickSettingsGrid(
                         horizontalArrangement = Arrangement.spacedBy(if (colCount >= 5) 6.dp else 8.dp),
                     ) {
                         rowTiles.forEachIndexed { colIdx, tile ->
+                            key(tile.id) {
                             // Plus: the tiles arrive one after another (Settings → Plus).
                             Box(modifier = Modifier.weight(1f).cascadeIn(cascade, 6 + rowIdx + colIdx)) {
                                 TileCard(
@@ -403,6 +405,7 @@ fun QuickSettingsGrid(
                                     onLongClick = onTileLongClick?.let { cb -> { cb(tile) } },
                                     isEditing = false,
                                 )
+                            }
                             }
                         }
                         repeat(colCount - rowTiles.size) {

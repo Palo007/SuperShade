@@ -313,6 +313,7 @@ class ShadeViewModel(
             )
         }
         mediaRepo.refresh()
+        tileRepo.setShadeOpen(true)
         tileRepo.reload()
         // Off the main thread: this runs on the pull's first move event.
         viewModelScope.launch { notificationRepo.refreshOffMain() }
@@ -346,6 +347,7 @@ class ShadeViewModel(
     fun close() {
         if (_state.value.isOpen) trace("close <- ${Throwable().stackTrace.getOrNull(1)?.let { it.fileName + ":" + it.lineNumber }}")
         _state.update { it.copy(isOpen = false, isQsExpanded = false) }
+        tileRepo.setShadeOpen(false)
         brightnessJob?.cancel()
         brightnessJob = null
     }
@@ -717,7 +719,9 @@ class ShadeViewModel(
     }
 
     fun setTorchStrength(level: Int) {
-        tileToggler.setTorchStrength(level)
+        // With the torch off, the slider only picks the level for the next time it's switched on.
+        val torchOn = _state.value.activeTileDetail?.isActive == true || tileRepo.readActiveState("flashlight")
+        tileToggler.setTorchStrength(level, apply = torchOn)
         _state.update { current ->
             val detail = current.activeTileDetail ?: return@update current
             if (detail.type == TileDetailType.FLASHLIGHT) {

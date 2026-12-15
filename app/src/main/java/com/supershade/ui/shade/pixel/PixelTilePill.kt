@@ -57,6 +57,8 @@ import com.supershade.ui.theme.M3ExpressiveShapes
 import com.supershade.ui.theme.getCardBorder
 import com.supershade.ui.theme.rememberMorphShape
 
+private val EXPANDABLE_TILE_IDS = setOf("internet", "wifi", "bt", "bluetooth", "hotspot", "dnd", "mute", "sound", "volume")
+
 /**
  * Android 15/16 Material Expressive (Pixel) Quick Settings Tile Pill.
  * Features reactive shape morphing:
@@ -182,17 +184,24 @@ fun PixelTilePill(
         label = "pixelTileIconTint",
     )
 
+    // The animated corner, colors and dot below are read in this scope, so it recomposes every
+    // animation frame; keep the string work out of that path.
+    val idKey = remember(tile.id) { tile.id.lowercase() }
+    val rawLabel = remember(tile.label, tile.id) {
+        tile.label.ifBlank { com.supershade.domain.tile.humanizeTileLabel(tile.id) }
+    }
     val displayLabel = when {
-        tile.id.lowercase().contains("rotation") -> if (isActive) "Auto-rotate" else "Portrait"
-        tile.id.lowercase().contains("mute") || tile.id.lowercase().contains("sound") -> tile.subtitle ?: tile.label
-        else -> tile.label.ifBlank { com.supershade.domain.tile.humanizeTileLabel(tile.id) }
+        idKey.contains("rotation") -> if (isActive) "Auto-rotate" else "Portrait"
+        // Was `tile.label`: a blank label with no subtitle left the pill without a title.
+        idKey.contains("mute") || idKey.contains("sound") -> tile.subtitle ?: rawLabel
+        else -> rawLabel
     }
     val subtitleText = when {
-        tile.id.lowercase().contains("rotation") -> if (isActive) "On" else "Off"
-        tile.id.lowercase().contains("mute") || tile.id.lowercase().contains("sound") -> if (isActive) "Active" else "Off"
+        idKey.contains("rotation") -> if (isActive) "On" else "Off"
+        idKey.contains("mute") || idKey.contains("sound") -> if (isActive) "Active" else "Off"
         else -> tile.subtitle ?: if (isActive) "On" else "Off"
     }
-    val isExpandable = tile.id in setOf("internet", "wifi", "bt", "bluetooth", "hotspot", "dnd", "mute", "sound", "volume")
+    val isExpandable = tile.id in EXPANDABLE_TILE_IDS
 
     val pillShape = RoundedCornerShape(outerCornerRadius)
 
@@ -252,7 +261,9 @@ fun PixelTilePill(
                         .background(iconContainerColor, shape = morphShape),
                     contentAlignment = Alignment.Center,
                 ) {
-                    val resolvedIcon = tileIcon(tile.id, isActive, tile.subtitle)
+                    val resolvedIcon = remember(tile.id, isActive, tile.subtitle) {
+                        tileIcon(tile.id, isActive, tile.subtitle)
+                    }
                     if (resolvedIcon != Icons.Filled.Widgets) {
                     Icon(
                         imageVector = resolvedIcon,

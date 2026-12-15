@@ -61,6 +61,7 @@ object MediaExtras {
         }
     }
 
+    /** With [load], icons not cached yet are read from the player's resources: call off the main thread then. */
     fun buttons(context: Context, media: MediaRepository, load: Boolean = true): List<Button> {
         val pkg = media.playerPackage() ?: return emptyList()
         val found = LinkedHashMap<Kind, Button>()
@@ -74,12 +75,6 @@ object MediaExtras {
             found[Kind.Like] = Button(Kind.Like, if (liked) "Unlike" else "Like", null, liked) { media.setHeart(!liked) }
         }
         return Kind.entries.mapNotNull { found[it] }
-    }
-
-    /** Loads the player's icons into the cache; call off the main thread. */
-    fun preload(context: Context, media: MediaRepository) {
-        val pkg = media.playerPackage() ?: return
-        for (action in media.customActions()) icon(context, pkg, action.icon, true)
     }
 
     private fun icon(context: Context, pkg: String, res: Int, load: Boolean): ImageBitmap? {
@@ -116,9 +111,10 @@ fun rememberMediaExtras(): List<MediaExtras.Button> {
     val tick by media.extrasTick.collectAsState()
     val key = Triple(state?.isPlaying, state?.packageName, tick)
     // Icons are read from the player's resources off the main thread; until then the vector fallbacks show.
-    val buttons by produceState(remember(key) { MediaExtras.buttons(context, media, load = false) }, key) {
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MediaExtras.preload(context, media) }
-        value = MediaExtras.buttons(context, media, load = false)
+    // produceState only uses its initial value once (later changes keep the last list until the
+    // new one is ready), so it's read once; the player's state (binder calls) is read off the main thread.
+    val buttons by produceState(remember { MediaExtras.buttons(context, media, load = false) }, key) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { MediaExtras.buttons(context, media, load = true) }
     }
     return buttons
 }

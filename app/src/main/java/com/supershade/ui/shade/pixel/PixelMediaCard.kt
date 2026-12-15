@@ -11,9 +11,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -42,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.supershade.domain.media.MediaState
 import com.supershade.ui.shade.rememberLivePosition
+import com.supershade.ui.shade.rememberSeekDrag
 import com.supershade.haptics.LocalSuperHaptics
 import com.supershade.haptics.SuperHaptics
 import com.supershade.ui.theme.getCardBorder
@@ -91,24 +91,6 @@ fun PixelMediaCard(
 ) {
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
-
-    val livePosition = rememberLivePosition(media)
-    val duration = media.duration.coerceAtLeast(1L)
-    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
-    var isSeeking by remember { mutableStateOf(false) }
-    var seekFraction by remember { mutableFloatStateOf(0f) }
-    val effectiveFraction = if (isSeeking) seekFraction else progressFraction
-
-    val infiniteTransition = rememberInfiniteTransition(label = "wavySeekbar")
-    val wavePhase by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = if (media.isPlaying) 6.28318f else 0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "wavePhase",
-    )
 
     Surface(
         shape = RoundedCornerShape(28.dp),
@@ -384,116 +366,153 @@ fun PixelMediaCard(
             }
 
             // Material You Squiggly Wavy Seekbar
-            val primaryColor = MaterialTheme.colorScheme.primary
-            val unplayedColor = MaterialTheme.colorScheme.surfaceContainerHighest
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .pointerInput(media.duration) {
-                        awaitEachGesture {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
-                            down.consume()
-                            val w = size.width.toFloat().coerceAtLeast(1f)
-                            isSeeking = true
-                            seekFraction = (down.position.x / w).coerceIn(0f, 1f)
-                            haptics.sliderTick()
-                            var lastStep = (seekFraction * 20).toInt()
-
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    val finalMs = (seekFraction * duration).toLong()
-                                    haptics.sheetDetent()
-                                    onSeek(finalMs)
-                                    isSeeking = false
-                                    break
-                                }
-                                change.consume()
-                                seekFraction = (change.position.x / w).coerceIn(0f, 1f)
-                                val step = (seekFraction * 20).toInt()
-                                if (step != lastStep) {
-                                    haptics.sliderTick()
-                                    lastStep = step
-                                }
-                            }
-                        }
-                    },
-            ) {
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(20.dp),
-                ) {
-                    val w = size.width
-                    val h = size.height
-                    val centerY = h / 2f
-                    val activeEnd = w * effectiveFraction
-
-                    // Draw Unplayed Track (straight line)
-                    if (activeEnd < w) {
-                        drawLine(
-                            color = unplayedColor,
-                            start = androidx.compose.ui.geometry.Offset(activeEnd, centerY),
-                            end = androidx.compose.ui.geometry.Offset(w, centerY),
-                            strokeWidth = 6.dp.toPx(),
-                            cap = StrokeCap.Round,
-                        )
-                    }
-
-                    // Draw Played Track (Wavy when isPlaying, straight when paused)
-                    if (activeEnd > 0f) {
-                        if (media.isPlaying) {
-                            val path = Path()
-                            path.moveTo(0f, centerY)
-                            val wavelength = 36.dp.toPx()
-                            val amplitude = 3.5.dp.toPx()
-                            var x = 0f
-                            val step = 3f
-                            while (x <= activeEnd) {
-                                val y = centerY + amplitude * sin((x / wavelength) * 6.28318f - wavePhase)
-                                path.lineTo(x, y)
-                                x += step
-                            }
-                            drawPath(
-                                path = path,
-                                color = primaryColor,
-                                style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
-                            )
-                        } else {
-                            drawLine(
-                                color = primaryColor,
-                                start = androidx.compose.ui.geometry.Offset(0f, centerY),
-                                end = androidx.compose.ui.geometry.Offset(activeEnd, centerY),
-                                strokeWidth = 6.dp.toPx(),
-                                cap = StrokeCap.Round,
-                            )
-                        }
-                    }
-                }
-
-                // Time indicators
-                val currentMs = if (isSeeking) (seekFraction * duration).toLong() else livePosition
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = formatTime(currentMs),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = formatTime(media.duration),
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            PixelWavySeekbar(media, onSeek, haptics)
         }
     }
 }
 }
 
+/**
+ * The wavy seek bar and times. The live position and the wave are read here (the wave only in
+ * drawing), so neither the 1 s tick nor the wave's frames redraw the rest of the card.
+ */
+@Composable
+private fun PixelWavySeekbar(
+    media: MediaState,
+    onSeek: (Long) -> Unit,
+    haptics: SuperHaptics,
+) {
+    val livePosition = rememberLivePosition(media)
+    val duration = media.duration.coerceAtLeast(1L)
+    val progressFraction = (livePosition.toFloat() / duration).coerceIn(0f, 1f)
+    val drag = rememberSeekDrag(media)
+    val currentOnSeek by rememberUpdatedState(onSeek)
+    val effectiveFraction = if (drag.active) drag.fraction else progressFraction
+
+    // Only while playing (paused, the line is straight): no frame clock runs for a paused card.
+    val wavePhase: State<Float>? = if (media.isPlaying) {
+        rememberInfiniteTransition(label = "wavySeekbar").animateFloat(
+            initialValue = 0f,
+            targetValue = 6.28318f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Restart,
+            ),
+            label = "wavePhase",
+        )
+    } else null
+
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val unplayedColor = MaterialTheme.colorScheme.surfaceContainerHighest
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(media.duration) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    // Taken by the slider, so holding it still doesn't open the card's long-press hide menu.
+                    down.consume()
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    drag.dragging = true
+                    drag.fraction = (down.position.x / w).coerceIn(0f, 1f)
+                    haptics.sliderTick()
+                    var lastStep = (drag.fraction * 20).toInt()
+
+                    // finally: a cancelled drag (track change, lost pointer) must not freeze the bar.
+                    try {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            val finalMs = (drag.fraction * duration).toLong()
+                            haptics.sheetDetent()
+                            currentOnSeek(finalMs)
+                            drag.release()
+                            break
+                        }
+                        change.consume()
+                        drag.fraction = (change.position.x / w).coerceIn(0f, 1f)
+                        val step = (drag.fraction * 20).toInt()
+                        if (step != lastStep) {
+                            haptics.sliderTick()
+                            lastStep = step
+                        }
+                    }
+                    } finally {
+                        drag.dragging = false
+                    }
+                }
+            },
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(20.dp),
+        ) {
+            val w = size.width
+            val h = size.height
+            val centerY = h / 2f
+            val activeEnd = w * effectiveFraction
+
+            // Draw Unplayed Track (straight line)
+            if (activeEnd < w) {
+                drawLine(
+                    color = unplayedColor,
+                    start = androidx.compose.ui.geometry.Offset(activeEnd, centerY),
+                    end = androidx.compose.ui.geometry.Offset(w, centerY),
+                    strokeWidth = 6.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+
+            // Draw Played Track (Wavy when isPlaying, straight when paused)
+            if (activeEnd > 0f) {
+                if (media.isPlaying) {
+                    val path = Path()
+                    path.moveTo(0f, centerY)
+                    val wavelength = 36.dp.toPx()
+                    val amplitude = 3.5.dp.toPx()
+                    var x = 0f
+                    val step = 3f
+                    while (x <= activeEnd) {
+                        val y = centerY + amplitude * sin((x / wavelength) * 6.28318f - (wavePhase?.value ?: 0f))
+                        path.lineTo(x, y)
+                        x += step
+                    }
+                    drawPath(
+                        path = path,
+                        color = primaryColor,
+                        style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+                    )
+                } else {
+                    drawLine(
+                        color = primaryColor,
+                        start = androidx.compose.ui.geometry.Offset(0f, centerY),
+                        end = androidx.compose.ui.geometry.Offset(activeEnd, centerY),
+                        strokeWidth = 6.dp.toPx(),
+                        cap = StrokeCap.Round,
+                    )
+                }
+            }
+        }
+
+        // Time indicators
+        val currentMs = if (drag.active) (drag.fraction * duration).toLong() else livePosition
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                text = formatTime(currentMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = formatTime(media.duration),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}

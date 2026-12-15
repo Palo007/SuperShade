@@ -11,6 +11,10 @@ data class MediaState(
     val packageName: String,
     val duration: Long = 0L,
     val position: Long = 0L,
+    /** SystemClock.elapsedRealtime() when [position] was true (0 = unknown); a playing card counts on from it. */
+    val positionAt: Long = 0L,
+    /** Playback speed (1 = normal), so the card's own tick keeps pace at 1.5x or 2x. */
+    val speed: Float = 1f,
     val isRecording: Boolean = false,
     val customPlayPauseAction: (() -> Unit)? = null,
     val customStopAction: (() -> Unit)? = null,
