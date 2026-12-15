@@ -3,6 +3,15 @@ package com.supershade.service
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.supershade.domain.notification.NotificationRepository
+import com.supershade.settings.ShadeSettings
+import com.supershade.settings.isNotificationHidden
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import org.koin.android.ext.android.inject
 
 /**
@@ -25,9 +34,42 @@ class NotificationCollector : NotificationListenerService() {
     }
 
     private val repository: NotificationRepository by inject()
+    private val settings: ShadeSettings by inject()
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var hiddenJob: Job? = null
+
+    /**
+     * Channels and apps turned off from the shade's long-press menu. SuperShade's own list
+     * filters them, but the system still has them (status bar icon, HyperOS's shade), so the
+     * listener clears them there as well. Ongoing ones can't be cleared by a listener and stay.
+     */
+    @Volatile private var hidden: Set<String> = emptySet()
+
+    private fun isTurnedOff(sbn: StatusBarNotification): Boolean =
+        sbn.isClearable && isNotificationHidden(sbn.packageName, sbn.notification?.channelId, hidden)
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        if (isTurnedOff(sbn)) {
+            try { cancelNotification(sbn.key) } catch (e: Exception) {
+                android.util.Log.w(TAG, "cancel of turned-off ${sbn.key} failed", e)
+            }
+            return
+        }
         repository.onNotificationPosted(sbn)
+    }
+
+    /** Clears every active notification the turned-off list now covers. */
+    private fun clearTurnedOff() {
+        if (hidden.isEmpty()) return
+        val active = try { activeNotifications } catch (_: Exception) { null } ?: return
+        for (sbn in active) {
+            if (isTurnedOff(sbn)) {
+                try { cancelNotification(sbn.key) } catch (e: Exception) {
+                    android.util.Log.w(TAG, "cancel of turned-off ${sbn.key} failed", e)
+                }
+            }
+        }
     }
 
     /**
@@ -69,12 +111,21 @@ class NotificationCollector : NotificationListenerService() {
             }
         }
         refreshNotifications(reconnected = true)
+        hiddenJob?.cancel()
+        hiddenJob = scope.launch {
+            settings.hiddenChannels.distinctUntilChanged().collect { set ->
+                hidden = set
+                clearTurnedOff()
+            }
+        }
     }
 
     override fun onListenerDisconnected() {
         super.onListenerDisconnected()
         instance = null
         _connected.value = false
+        hiddenJob?.cancel()
+        hiddenJob = null
         repository.canceller = null
         repository.snoozer = null
         repository.clearAller = null
@@ -102,6 +153,11 @@ class NotificationCollector : NotificationListenerService() {
         if (snoozed != null) {
             try { repository.onSnoozedReplayed(snoozed) } catch (_: Exception) {}
         }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     fun refreshNotifications(reconnected: Boolean = false) {

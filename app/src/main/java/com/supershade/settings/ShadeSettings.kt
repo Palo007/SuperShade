@@ -247,6 +247,17 @@ enum class DeviceControlMode(
     );
 }
 
+/**
+ * Whether a notification from [pkg] on [channelId] is turned off by a "pkg/channel" or a whole-app
+ * "pkg" entry of [ShadeSettings.hiddenChannels]. "pkg/default" is what the menu saves for a
+ * notification without a channel, so it matches those too.
+ */
+fun isNotificationHidden(pkg: String, channelId: String?, hidden: Set<String>): Boolean {
+    if (hidden.isEmpty()) return false
+    if (pkg in hidden || "$pkg/${channelId.orEmpty()}" in hidden) return true
+    return channelId.isNullOrEmpty() && "$pkg/default" in hidden
+}
+
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "supershade_prefs")
 
 class ShadeSettings(private val context: Context) {

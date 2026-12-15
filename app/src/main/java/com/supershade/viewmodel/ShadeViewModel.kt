@@ -1031,9 +1031,7 @@ class ShadeViewModel(
             else byOngoing.filter { it.category == category }
         if (hiddenChannels.isEmpty()) return byCategory
         return byCategory.filter { n ->
-            val channelKey = "${n.packageName}/${n.channelId.orEmpty()}"
-            val pkgKey = n.packageName
-            channelKey !in hiddenChannels && pkgKey !in hiddenChannels
+            !com.supershade.settings.isNotificationHidden(n.packageName, n.channelId, hiddenChannels)
         }
     }
 }
