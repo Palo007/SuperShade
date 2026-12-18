@@ -310,16 +310,6 @@ fun PlusPopupsSection() {
     val context = LocalContext.current
     PlusSubsection {
         PlusCard("Pop-ups") {
-            var hideSystemPopups by remember { mutableStateOf(PlusSettings.hideSystemPopups(context)) }
-            SwitchRow(
-                "Hide the system's pop-ups",
-                "Turns the phone's own pop-up notifications off while SuperShade runs (needs Shizuku), so an app's pop-up shows once, from SuperShade. They come back when SuperShade is turned off.",
-                hideSystemPopups,
-            ) {
-                hideSystemPopups = it
-                PlusSettings.put(context, PlusSettings.HIDE_SYSTEM_POPUPS, it)
-            }
-            Divider()
             var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
             SwitchRow(
                 "Pop-ups come out of the camera",

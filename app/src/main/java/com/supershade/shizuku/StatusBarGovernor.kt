@@ -646,14 +646,16 @@ class StatusBarGovernor(
     }
 
     /**
-     * Plus: turns the system's own pop-up (heads-up) notifications on or off for the whole phone,
-     * so SuperShade's pop-ups don't come with a second, system one on top.
+     * Turns the system's own pop-up (heads-up) notifications back on. Only used to undo older
+     * builds, which turned them off for the whole phone: with them off, SystemUI also drops the
+     * full-screen intent of an incoming call while the phone is unlocked, so the call screen
+     * never comes up. SuperShade no longer turns them off.
      */
-    suspend fun setSystemHeadsUp(enabled: Boolean): Boolean =
-        runShell("settings", "put", "global", "heads_up_notifications_enabled", if (enabled) "1" else "0")
+    suspend fun restoreSystemHeadsUp(): Boolean =
+        runShell("settings", "put", "global", "heads_up_notifications_enabled", "1")
 
-    fun setSystemHeadsUpBlocking(enabled: Boolean): Boolean =
-        runShellBlocking("settings", "put", "global", "heads_up_notifications_enabled", if (enabled) "1" else "0")
+    fun restoreSystemHeadsUpBlocking(): Boolean =
+        runShellBlocking("settings", "put", "global", "heads_up_notifications_enabled", "1")
 
     suspend fun clickTile(component: String): Boolean =
         runShell("cmd", "statusbar", "click-tile", component)

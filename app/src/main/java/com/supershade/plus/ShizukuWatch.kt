@@ -150,7 +150,6 @@ class ShizukuWatch(
         if (blockShade) add("blocking the system shade")
         if (PlusSettings.strictBlock(context)) add("never letting the system shade open")
         if (homeSwipeWanted()) add("the home screen swipe")
-        if (PlusSettings.hideSystemPopups(context)) add("hiding the system's pop-ups")
         if (PlusSettings.volumeSkip(context)) add("long-press track skip with the screen off")
     }
 
@@ -238,7 +237,6 @@ class ShizukuWatch(
         private val WATCHED_KEYS = setOf(
             PlusSettings.STRICT_BLOCK,
             PlusSettings.HOME_SWIPE_DIRECT,
-            PlusSettings.HIDE_SYSTEM_POPUPS,
             PlusSettings.SHIZUKU_WARNING,
             PlusSettings.VOLUME_SKIP,
             PlusSettings.SHADE_PANEL_ACTION,

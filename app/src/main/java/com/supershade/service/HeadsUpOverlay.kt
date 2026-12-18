@@ -303,6 +303,8 @@ class HeadsUpOverlay(
     private fun show(notification: ShadeNotification, autoDismissMs: Long, settingsWaits: Int) {
         handler.post {
             if (!active) return@post
+            // Calls belong to the system's call screen: a card here would cover or delay it.
+            if (notification.isCall) return@post
             // Just started: the settings arrive within a few frames. Wait up to ~300 ms for them.
             if (settings != null && !(themeLoaded && darkLoaded) && settingsWaits < 6) {
                 handler.postDelayed({ show(notification, autoDismissMs, settingsWaits + 1) }, 50L)

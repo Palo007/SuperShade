@@ -41,6 +41,11 @@ data class ShadeNotification(
     val customView: android.widget.RemoteViews? = null,
     /** The expanded custom layout (setCustomBigContentView), when the app set one. */
     val customBigView: android.widget.RemoteViews? = null,
+    /**
+     * An incoming or ongoing call (category call, CallStyle, or a full-screen intent). The system
+     * shows these itself (full-screen call screen or its own pop-up); SuperShade never pops them up.
+     */
+    val isCall: Boolean = false,
 ) {
     val hasCustomView: Boolean get() = customView != null || customBigView != null
 }
@@ -163,6 +168,9 @@ fun StatusBarNotification.toShadeNotification(category: ShadeCategory): ShadeNot
             packageName in com.supershade.plus.SwipeActions.MAIL_PACKAGES,
         customView = customView,
         customBigView = customBigView,
+        isCall = notification.category == Notification.CATEGORY_CALL ||
+            notification.fullScreenIntent != null ||
+            extras.getString(Notification.EXTRA_TEMPLATE) == "android.app.Notification\$CallStyle",
     )
 }
 
