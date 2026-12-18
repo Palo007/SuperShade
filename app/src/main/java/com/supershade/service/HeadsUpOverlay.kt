@@ -305,6 +305,10 @@ class HeadsUpOverlay(
             if (!active) return@post
             // Calls belong to the system's call screen: a card here would cover or delay it.
             if (notification.isCall) return@post
+            // The phone pops this one up itself: don't show it twice.
+            if (com.supershade.plus.PlusSettings.leaveSystemPopups(context) &&
+                com.supershade.plus.SystemPopups.phoneWillPopUp(context, notification.key)
+            ) return@post
             // Just started: the settings arrive within a few frames. Wait up to ~300 ms for them.
             if (settings != null && !(themeLoaded && darkLoaded) && settingsWaits < 6) {
                 handler.postDelayed({ show(notification, autoDismissMs, settingsWaits + 1) }, 50L)

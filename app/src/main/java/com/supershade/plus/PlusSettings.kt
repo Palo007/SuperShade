@@ -32,6 +32,7 @@ object PlusSettings {
     const val SWIPE_LEFT_ACTION = "swipe_left_action"
     const val NOTIFICATION_VIBRATE = "notification_vibrate"
     const val POPUP_ANIMATION = "popup_genie_animation"
+    const val LEAVE_SYSTEM_POPUPS = "leave_system_popups"
     const val BACKDROP_BLUR = "backdrop_blur_percent"
     const val AMBIENT_GLOW = "ambient_glow"
     const val PRIVACY_CHIPS = "privacy_chips"
@@ -213,6 +214,12 @@ object PlusSettings {
 
     /** A buzz for each new notification, in vibrate mode or with the sound on (never in silent). Off by default: the system already vibrates per channel. */
     fun notificationVibrate(context: Context) = prefs(context).getBoolean(NOTIFICATION_VIBRATE, false)
+
+    /**
+     * SuperShade skips its pop-up for a notification the phone pops up itself (high importance),
+     * so nothing pops up twice. Off: SuperShade pops up everything, and those come twice.
+     */
+    fun leaveSystemPopups(context: Context) = prefs(context).getBoolean(LEAVE_SYSTEM_POPUPS, true)
 
     /** Pop-ups come out from behind the camera (else they slide down as in the original). */
     fun popupAnimation(context: Context) = prefs(context).getBoolean(POPUP_ANIMATION, false)

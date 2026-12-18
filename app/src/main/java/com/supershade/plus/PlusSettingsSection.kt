@@ -310,6 +310,16 @@ fun PlusPopupsSection() {
     val context = LocalContext.current
     PlusSubsection {
         PlusCard("Pop-ups") {
+            var leaveSystem by remember { mutableStateOf(PlusSettings.leaveSystemPopups(context)) }
+            SwitchRow(
+                "No double pop-ups",
+                "When the phone shows its own pop-up for a notification (high-priority chats, calls, alarms), SuperShade doesn't add a second one. SuperShade pops up the rest. Keep “Floating notifications” on for your apps in the phone's settings, or their high-priority notifications won't pop up at all. Calls always use the phone's own call screen.",
+                leaveSystem,
+            ) {
+                leaveSystem = it
+                PlusSettings.put(context, PlusSettings.LEAVE_SYSTEM_POPUPS, it)
+            }
+            Divider()
             var genie by remember { mutableStateOf(PlusSettings.popupAnimation(context)) }
             SwitchRow(
                 "Pop-ups come out of the camera",
