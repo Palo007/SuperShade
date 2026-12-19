@@ -35,6 +35,12 @@
         <intent>
             <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
         </intent>
+        <!-- Launchable apps: the "Apps that keep the phone's pop-up" list, and checking which
+             apps can show call or alarm screens before lowering their channels. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <!-- Galaxy Buds plugins (Galaxy Wearable), for the media output menu's settings link. -->
         <intent>
             <action android:name="com.samsung.accessory.hearablemgr.ACTION_START_BUDS_UNITE_APPLICATION" />

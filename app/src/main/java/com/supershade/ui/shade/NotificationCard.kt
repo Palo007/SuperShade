@@ -35,6 +35,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.PictureInPicture
+import com.supershade.plus.SystemPopupApps
 import androidx.compose.material.icons.filled.StopCircle
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.Check
@@ -134,6 +136,7 @@ fun NotificationCard(
     var showSettingsMenu by remember { mutableStateOf(false) }
     // Force stop asks for a second tap: it ends whatever the app is doing (a workout, a download).
     var confirmStop by remember { mutableStateOf(false) }
+    var confirmPopup by remember { mutableStateOf(false) }
     val appStopper = com.supershade.plus.LocalNotificationAppStopper.current
 
     // Resolve readable app name from the package
@@ -826,7 +829,7 @@ fun NotificationCard(
                 // Settings & Snooze dropdown — shown on long-press (OS-style)
                 DropdownMenu(
                     expanded = showSettingsMenu,
-                    onDismissRequest = { showSettingsMenu = false; confirmStop = false },
+                    onDismissRequest = { showSettingsMenu = false; confirmStop = false; confirmPopup = false },
                 ) {
                     DropdownMenuItem(
                         text = { Text("Notification settings", style = MaterialTheme.typography.bodyMedium) },
@@ -916,6 +919,37 @@ fun NotificationCard(
                                 showSettingsMenu = false
                                 haptics.lightTap()
                                 onTogglePin()
+                            },
+                        )
+                    }
+                    if (SystemPopupApps.offersChoice(context) && notification.packageName != context.packageName) {
+                        val keeps = remember(showSettingsMenu) { SystemPopupApps.keepsSystemPopup(context, notification.packageName) }
+                        val risky = remember(showSettingsMenu) {
+                            SystemPopupApps.isAutoKept(context, notification.packageName) && !SystemPopupApps.isExplicit(context, notification.packageName)
+                        }
+                        val needsConfirm = keeps && risky
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (confirmPopup) "Tap again: calls or alarms may not show"
+                                    else if (keeps) "Use SuperShade pop-ups" else "Use the phone's pop-ups",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (confirmPopup) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Default.PictureInPicture, contentDescription = null, modifier = Modifier.size(20.dp))
+                            },
+                            onClick = {
+                                if (needsConfirm && !confirmPopup) {
+                                    haptics.lightTap()
+                                    confirmPopup = true
+                                } else {
+                                    confirmPopup = false
+                                    showSettingsMenu = false
+                                    haptics.lightTap()
+                                    SystemPopupApps.setKeepsSystemPopup(context, notification.packageName, !keeps)
+                                }
                             },
                         )
                     }

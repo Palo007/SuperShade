@@ -313,7 +313,7 @@ fun PlusPopupsSection() {
             var leaveSystem by remember { mutableStateOf(PlusSettings.leaveSystemPopups(context)) }
             SwitchRow(
                 "No double pop-ups",
-                "When the phone shows its own pop-up for a notification (high-priority chats, calls, alarms), SuperShade doesn't add a second one. SuperShade pops up the rest. Keep “Floating notifications” on for your apps in the phone's settings, or their high-priority notifications won't pop up at all. Calls always use the phone's own call screen.",
+                "When the phone shows its own pop-up for a notification (high-priority chats, calls, alarms), SuperShade doesn't add a second one. SuperShade pops up the rest. Keep “Floating notifications” on for your apps in the phone's settings, or their high-priority notifications won't pop up at all. Calls always use the phone's own call screen. Choose which apps use the phone's pop-up below.",
                 leaveSystem,
             ) {
                 leaveSystem = it
@@ -330,6 +330,7 @@ fun PlusPopupsSection() {
                 PlusSettings.put(context, PlusSettings.POPUP_ANIMATION, it)
             }
         }
+        SystemPopupAppsCard()
         PlusCard("Vibration") {
             var buzz by remember { mutableStateOf(PlusSettings.notificationVibrate(context)) }
             SwitchRow(
@@ -710,12 +711,12 @@ private fun SwipeActionRow(title: String, key: String, initial: SwipeAction) {
 }
 
 @Composable
-private fun Divider() {
+internal fun Divider() {
     HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
 }
 
 @Composable
-private fun PlusCard(title: String, content: @Composable () -> Unit) {
+internal fun PlusCard(title: String, content: @Composable () -> Unit) {
     Column {
         Text(
             title,
@@ -734,7 +735,7 @@ private fun PlusCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))

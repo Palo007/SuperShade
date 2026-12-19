@@ -14,6 +14,8 @@ import android.service.notification.NotificationListenerService
  * fake companion-device link, and HyperOS's per-app "Floating notifications" switch is not
  * readable or writable from here. So the phone keeps its pop-ups and SuperShade shows only
  * the ones the phone won't (default importance or lower, or held back by Do Not Disturb).
+ * [SystemPopupApps] lowers the high channels of apps that should get SuperShade's pop-up, so
+ * only the chosen apps (calls, WhatsApp...) end up here as "the phone pops it".
  *
  * Not covered: an app whose HyperOS "Floating notifications" switch is off gets no pop-up from
  * either for its high-importance notifications (that switch can't be read).

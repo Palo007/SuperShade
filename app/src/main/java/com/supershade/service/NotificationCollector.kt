@@ -38,6 +38,7 @@ class NotificationCollector : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var hiddenJob: Job? = null
+    private var activeJob: Job? = null
 
     /**
      * Channels and apps turned off from the shade's long-press menu. SuperShade's own list
@@ -57,6 +58,17 @@ class NotificationCollector : NotificationListenerService() {
             return
         }
         repository.onNotificationPosted(sbn)
+        com.supershade.plus.SystemPopupApps.onPosted(this, sbn)
+    }
+
+    /** Only reaches a privileged listener (companion link): lets new channels be lowered before they pop. */
+    override fun onNotificationChannelModified(
+        pkg: String,
+        user: android.os.UserHandle,
+        channel: android.app.NotificationChannel,
+        modificationType: Int,
+    ) {
+        com.supershade.plus.SystemPopupApps.onChannelModified(this, pkg, user, channel, modificationType)
     }
 
     /** Clears every active notification the turned-off list now covers. */
@@ -111,6 +123,13 @@ class NotificationCollector : NotificationListenerService() {
             }
         }
         refreshNotifications(reconnected = true)
+        com.supershade.plus.SystemPopupApps.onListenerConnected(this)
+        activeJob?.cancel()
+        activeJob = scope.launch {
+            settings.isActive.distinctUntilChanged().collect { on ->
+                com.supershade.plus.SystemPopupApps.setShadeActive(this@NotificationCollector, on)
+            }
+        }
         hiddenJob?.cancel()
         hiddenJob = scope.launch {
             settings.hiddenChannels.distinctUntilChanged().collect { set ->
@@ -124,6 +143,9 @@ class NotificationCollector : NotificationListenerService() {
         super.onListenerDisconnected()
         instance = null
         _connected.value = false
+        com.supershade.plus.SystemPopupApps.onListenerDisconnected()
+        activeJob?.cancel()
+        activeJob = null
         hiddenJob?.cancel()
         hiddenJob = null
         repository.canceller = null
