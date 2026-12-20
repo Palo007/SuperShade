@@ -887,7 +887,10 @@ class HeadsUpOverlay(
                                 if (!change.pressed) {
                                     longPressJob.cancel()
                                     if (!isDragging && !isLongPressed) {
-                                        if (!isSettingsMode && replyingAction == null) {
+                                        // A button inside the card (an action such as "Mark as read", close,
+                                        // expand) consumed this release: it already ran, so don't also open the
+                                        // app. Children see the event before this card-level handler.
+                                        if (!change.isConsumed && !isSettingsMode && replyingAction == null) {
                                             haptics.lightTap()
                                             onTap()
                                         }
