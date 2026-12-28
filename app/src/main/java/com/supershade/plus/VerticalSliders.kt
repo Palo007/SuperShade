@@ -91,10 +91,11 @@ private fun VerticalBrightness(
 ) {
     val ctx = LocalContext.current
     var auto by remember { mutableStateOf(isAutoBrightness(ctx)) }
+    val position = com.supershade.ui.shade.rememberBrightnessPosition(brightness)
     TallSlider(
-        fraction = ((brightness - 1) / 254f).coerceIn(0f, 1f),
-        onFraction = { f -> onChange(1 + (f * 254f).roundToInt()) },
-        onDraggingChange = {},
+        fraction = position.fraction,
+        onFraction = { f -> onChange(position.moveTo(f)) },
+        onDraggingChange = { position.dragging = it },
         icon = if (auto) Icons.Default.BrightnessAuto else Icons.Default.LightMode,
         description = "Brightness",
         steps = 20,

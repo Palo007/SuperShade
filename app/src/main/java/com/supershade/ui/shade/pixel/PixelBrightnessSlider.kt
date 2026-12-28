@@ -65,12 +65,9 @@ fun PixelBrightnessSlider(
 ) {
     val context = LocalContext.current
     val haptics = LocalSuperHaptics.current ?: remember(context) { SuperHaptics(context) }
-    val fraction = (brightness / 255f).coerceIn(0f, 1f)
-
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFraction by remember { mutableFloatStateOf(fraction) }
-
-    val currentFraction = if (isDragging) dragFraction else fraction
+    val position = com.supershade.ui.shade.rememberBrightnessPosition(brightness)
+    val isDragging = position.dragging
+    val currentFraction = position.fraction
 
     val animatedFraction by animateFloatAsState(
         targetValue = currentFraction,
@@ -127,11 +124,10 @@ fun PixelBrightnessSlider(
             .pointerInput(Unit) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
-                    isDragging = true
+                    position.dragging = true
                     haptics.sliderTick()
                     val newFrac = (down.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                    dragFraction = newFrac
-                    onBrightnessChange((newFrac * 255).roundToInt())
+                    onBrightnessChange(position.moveTo(newFrac))
 
                     var lastStep = (newFrac * 12).toInt()
                     var hitMinBoundary = false
@@ -145,7 +141,6 @@ fun PixelBrightnessSlider(
                         change.consume()
                         val rawFrac = change.position.x / size.width.toFloat()
                         val movedFrac = rawFrac.coerceIn(0f, 1f)
-                        dragFraction = movedFrac
 
                         if (rawFrac <= 0f && !hitMinBoundary) {
                             haptics.sliderBoundary()
@@ -167,10 +162,10 @@ fun PixelBrightnessSlider(
                             lastStep = currentStep
                         }
 
-                        onBrightnessChange((movedFrac * 255).roundToInt())
+                        onBrightnessChange(position.moveTo(movedFrac))
                     }
 
-                    isDragging = false
+                    position.dragging = false
                     haptics.sliderTick()
                 }
             }

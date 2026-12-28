@@ -125,16 +125,9 @@ fun BrightnessSlider(
         }
     }
 
-    var isDragging by remember { mutableStateOf(false) }
-    var localValue by remember { mutableFloatStateOf(brightness.toFloat().coerceIn(1f, 255f)) }
-
-    LaunchedEffect(brightness) {
-        if (!isDragging) {
-            localValue = brightness.toFloat().coerceIn(1f, 255f)
-        }
-    }
-
-    val fraction = ((localValue - 1f) / 254f).coerceIn(0f, 1f)
+    val position = rememberBrightnessPosition(brightness)
+    val isDragging = position.dragging
+    val fraction = position.fraction
     val animatedProgressFraction by animateFloatAsState(
         targetValue = fraction,
         animationSpec = if (isDragging) spring(stiffness = Spring.StiffnessHigh) else spring(dampingRatio = 0.82f, stiffness = 450f),
@@ -183,13 +176,12 @@ fun BrightnessSlider(
             hitMaxBoundary = false
         }
 
-        val clamped = newFraction.coerceIn(0f, 1f)
-        val newInt = (1f + clamped * 254f).roundToInt().coerceIn(1, 255)
-        if (newInt / 16 != localValue.roundToInt() / 16) {
+        val oldStep = (position.fraction * 16).toInt()
+        val level = position.moveTo(newFraction)
+        if ((position.fraction * 16).toInt() != oldStep) {
             haptics.sliderTick()
         }
-        localValue = newInt.toFloat()
-        onBrightnessChange(newInt)
+        onBrightnessChange(level)
     }
 
     val shadeTheme = LocalShadeTheme.current
@@ -262,14 +254,12 @@ fun BrightnessSlider(
                     contentDescription = "Screen brightness"
                     stateDescription = if (isAuto) "Auto ${(fraction * 100).roundToInt()}%" else "${(fraction * 100).roundToInt()}%"
                     progressBarRangeInfo = ProgressBarRangeInfo(
-                        current = localValue,
-                        range = 1f..255f,
+                        current = fraction,
+                        range = 0f..1f,
                         steps = 0,
                     )
                     setProgress { targetValue ->
-                        val clamped = targetValue.coerceIn(1f, 255f)
-                        localValue = clamped
-                        onBrightnessChange(clamped.roundToInt())
+                        onBrightnessChange(position.moveTo(targetValue))
                         true
                     }
                 }
@@ -283,19 +273,19 @@ fun BrightnessSlider(
                 .pointerInput(isAuto) {
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
-                            isDragging = true
+                            position.dragging = true
                             haptics.sliderTick()
                             updateValueFromFraction(offset.x / trackWidthPx)
                         },
                         onDragEnd = {
-                            isDragging = false
+                            position.dragging = false
                             hitMinBoundary = false
                             hitMaxBoundary = false
                             haptics.sliderTick()
-                            onBrightnessChange(localValue.roundToInt().coerceIn(1, 255))
+                            onBrightnessChange(position.level)
                         },
                         onDragCancel = {
-                            isDragging = false
+                            position.dragging = false
                             hitMinBoundary = false
                             hitMaxBoundary = false
                         },
