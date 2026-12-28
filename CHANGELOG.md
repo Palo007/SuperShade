@@ -5,6 +5,19 @@ Releases follow [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.0.0-alpha02] — 2026-12-28
+
+### Added
+- Settings → Notifications → Media notifications: choose what swiping a player's notification
+  does, and show the hidden ones again.
+- Type a reply directly in a pop-up.
+
+### Changed
+- A swiped media notification comes back when its player next plays, instead of staying hidden.
+- The brightness slider follows Android's curve, with finer control in the dark range.
+
+---
+
 ## [2.0.0-alpha01] — Unreleased
 
 SuperShade 2 is the only line in development from here on (branch `supershade-2`).
