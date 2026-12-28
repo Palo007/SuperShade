@@ -77,6 +77,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -196,6 +198,46 @@ class HeadsUpOverlay(
     private val BURST_GAP_MS = 700L
     private var burstPending: Pair<ShadeNotification, Long>? = null
     private var burstFlushScheduled = false
+
+    /** The pop-up whose reply is being typed: only its window may take the keyboard, and it has no timer. */
+    private var typingView by mutableStateOf<ComposeView?>(null)
+    /** The pop-up with a reply field open (typing or not): no other pop-up may replace it. */
+    private var replyView: ComposeView? = null
+
+    /**
+     * A pop-up's window never takes focus, so it doesn't steal the keyboard from the app
+     * underneath; it also means a text field in it can't be typed into. While a reply is being
+     * typed the window takes focus, and gives it back after (also on a tap outside the pop-up).
+     */
+    private fun setTyping(view: ComposeView, typing: Boolean) {
+        if (currentView !== view || (typingView === view) == typing) return
+        // A copy: the shared params stay unfocusable for the next pop-up.
+        val lp = WindowManager.LayoutParams().apply { copyFrom(view.layoutParams as? WindowManager.LayoutParams ?: params) }
+        val outside = WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH
+        val noFocus = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+        lp.flags = if (typing) (lp.flags or outside) and noFocus.inv() else (lp.flags or noFocus) and outside.inv()
+        // The card is at the top of the screen, clear of the keyboard: nothing needs to move.
+        lp.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING
+        try { wm.updateViewLayout(view, lp) } catch (_: Exception) { return }
+        if (typing) {
+            replyView = view
+            typingView = view
+            currentDismissToken = null
+        } else {
+            typingView = null
+            scheduleDismiss(15_000L)
+        }
+    }
+
+    /** The reply field closed, or its pop-up went: show what arrived in the meantime. */
+    private fun endReply() {
+        typingView = null
+        if (replyView == null) return
+        replyView = null
+        handler.postDelayed({
+            burstPending?.let { (n, ms) -> burstPending = null; show(n, ms) }
+        }, 300L)
+    }
 
     /** (Re)arms the auto-dismiss: a touch on the pop-up extends it instead of cancelling it for good. */
     private fun scheduleDismiss(ms: Long) {
@@ -320,6 +362,11 @@ class HeadsUpOverlay(
             if (notification.key == lastShownKey && nowMs - lastShownAtMs < 1_200L) return@post
             // The same notification event can arrive from two collectors; show it once.
             if (shownPostTimes[notification.key] == notification.postTime) return@post
+            // A reply is open: don't take the card away from under it. The latest one waits.
+            if (replyView != null && replyView === currentView) {
+                burstPending = notification to autoDismissMs
+                return@post
+            }
             // A burst: a card went up moments ago. Swapping windows for every arrival makes the
             // top of the screen jump, so hold the latest one and show it when the gap is over.
             val sinceAdd = nowMs - lastAddedAtMs
@@ -447,7 +494,19 @@ class HeadsUpOverlay(
                                 onPauseAutoDismiss = {
                                     // Touched: stays a while longer, but never for good (a cancelled
                                     // touch used to leave it up until the next pop-up).
-                                    handler.post { if (currentView === view) scheduleDismiss(15_000L) }
+                                    // No timer at all while a reply is being typed.
+                                    handler.post { if (currentView === view && typingView !== view) scheduleDismiss(15_000L) }
+                                },
+                                typing = typingView === view,
+                                onTyping = { setTyping(view, it) },
+                                onReplyClosed = {
+                                    // Posted: it can come while the pop-up is being torn down.
+                                    handler.post {
+                                        if (replyView === view) {
+                                            setTyping(view, false)
+                                            endReply()
+                                        }
+                                    }
                                 },
                                 onPullDown = {
                                     handler.post {
@@ -460,6 +519,11 @@ class HeadsUpOverlay(
                         }
                     }
                 }
+            }
+            // Only sent while typing: a tap elsewhere hands the keyboard back (the draft stays).
+            view.setOnTouchListener { _, e ->
+                if (e.actionMasked == android.view.MotionEvent.ACTION_OUTSIDE) setTyping(view, false)
+                false
             }
             currentView = view
             try {
@@ -515,6 +579,8 @@ class HeadsUpOverlay(
             if (!active) return@post
             // Same guards as show(): nothing goes up above an open shade.
             if (shadeOpen()) return@post
+            // Nor over a reply being written.
+            if (replyView != null && replyView === currentView) return@post
             // A card went up moments ago: swapping windows now makes the top of the screen jump,
             // so wait out the gap. A newer call replaces a waiting one.
             val sinceAdd = android.os.SystemClock.uptimeMillis() - lastAddedAtMs
@@ -701,6 +767,7 @@ class HeadsUpOverlay(
         currentView = null
         currentLifecycleOwner = null
         mediaPopupShowing = false
+        endReply()
         if (!underNew) _showing.value = false
         old.animate().cancel()
         old.animate()
@@ -738,7 +805,22 @@ class HeadsUpOverlay(
         mediaPopupShowing = false
         currentLifecycleOwner?.destroy()
         currentLifecycleOwner = null
+        endReply()
         _showing.value = false
+    }
+
+    /** Back closes the reply field: the pop-up has focus then, so Back comes here, not to the app. */
+    @Composable
+    private fun ReplyBackHandler(onBack: () -> Unit) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val host = androidx.compose.ui.platform.LocalView.current
+        val latest by androidx.compose.runtime.rememberUpdatedState(onBack)
+        androidx.compose.runtime.DisposableEffect(host) {
+            val dispatcher = host.findOnBackInvokedDispatcher()
+            val callback = android.window.OnBackInvokedCallback { latest() }
+            dispatcher?.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+            onDispose { dispatcher?.unregisterOnBackInvokedCallback(callback) }
+        }
     }
 
     // ---------------------------------------------------------------------------
@@ -758,6 +840,9 @@ class HeadsUpOverlay(
         onSnooze: (Long) -> Unit,
         onPauseAutoDismiss: () -> Unit,
         onPullDown: () -> Unit = {},
+        typing: Boolean = false,
+        onTyping: (Boolean) -> Unit = {},
+        onReplyClosed: () -> Unit = {},
     ) {
         val ctx = LocalContext.current
         val haptic = LocalHapticFeedback.current
@@ -1206,6 +1291,7 @@ class HeadsUpOverlay(
                                             onPauseAutoDismiss()
                                             if (action.replyInput != null) {
                                                 replyingAction = action
+                                                onTyping(true)
                                             } else {
                                                 com.supershade.util.PendingIntents.send(action.pendingIntent, what = "heads-up action")
                                                 onHide()
@@ -1239,6 +1325,47 @@ class HeadsUpOverlay(
                         // Inline quick reply field
                         if (replyingAction != null) {
                             val action = replyingAction!!
+                            val focusRequester = remember { androidx.compose.ui.focus.FocusRequester() }
+                            val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+                            val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+                            val windowInfo = androidx.compose.ui.platform.LocalWindowInfo.current
+                            val fieldTouches = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+                            LaunchedEffect(typing) {
+                                if (typing) {
+                                    // The keyboard only comes up once the window really has focus.
+                                    kotlinx.coroutines.withTimeoutOrNull(1_000L) {
+                                        androidx.compose.runtime.snapshotFlow { windowInfo.isWindowFocused }.first { it }
+                                    }
+                                    try { focusRequester.requestFocus() } catch (_: IllegalStateException) {}
+                                    keyboard?.show()
+                                } else {
+                                    focusManager.clearFocus()
+                                }
+                            }
+                            // Tapping the field again after a tap outside takes the keyboard back.
+                            LaunchedEffect(fieldTouches) {
+                                fieldTouches.interactions.collect {
+                                    if (it is androidx.compose.foundation.interaction.PressInteraction.Press) onTyping(true)
+                                }
+                            }
+                            // The field can also go because the card's settings page took its place: the
+                            // keyboard focus and the timer must not stay as they were while typing.
+                            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { onReplyClosed() } }
+                            val closeReply = { replyingAction = null; onReplyClosed() }
+                            if (typing) ReplyBackHandler(closeReply)
+                            val sendReply: () -> Unit = {
+                                val ri = action.replyInput
+                                if (ri != null && replyText.isNotBlank()) {
+                                    haptics.tileToggleOn()
+                                    val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+                                    RemoteInput.addResultsToIntent(
+                                        arrayOf(ri), intent,
+                                        Bundle().apply { putCharSequence(ri.resultKey, replyText) }
+                                    )
+                                    com.supershade.util.PendingIntents.send(action.pendingIntent, ctx, intent, what = "heads-up reply")
+                                    onHide()
+                                }
+                            }
                             val replyShape = when (theme) {
                                 is ShadeTheme.Cyberpunk -> ChamferedCornerShape(6.dp)
                                 is ShadeTheme.Nothing -> RoundedCornerShape(8.dp)
@@ -1267,22 +1394,26 @@ class HeadsUpOverlay(
                                             ),
                                         )
                                     },
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .focusRequester(focusRequester)
+                                        .onPreviewKeyEvent { e ->
+                                            // Back as a key (before Android 13).
+                                            val back = e.nativeKeyEvent.keyCode == android.view.KeyEvent.KEYCODE_BACK
+                                            if (back && e.nativeKeyEvent.action == android.view.KeyEvent.ACTION_UP) closeReply()
+                                            back
+                                        },
                                     singleLine = true,
                                     shape = replyShape,
+                                    interactionSource = fieldTouches,
+                                    keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                                        capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Sentences,
+                                        imeAction = androidx.compose.ui.text.input.ImeAction.Send,
+                                    ),
+                                    keyboardActions = androidx.compose.foundation.text.KeyboardActions(onSend = { sendReply() }),
                                 )
                                 IconButton(
-                                    onClick = {
-                                        haptics.tileToggleOn()
-                                        val ri = action.replyInput ?: return@IconButton
-                                        val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-                                        RemoteInput.addResultsToIntent(
-                                            arrayOf(ri), intent,
-                                            Bundle().apply { putCharSequence(ri.resultKey, replyText) }
-                                        )
-                                        com.supershade.util.PendingIntents.send(action.pendingIntent, ctx, intent, what = "heads-up reply")
-                                        onHide()
-                                    },
+                                    onClick = sendReply,
                                     enabled = replyText.isNotBlank(),
                                 ) {
                                     Icon(
