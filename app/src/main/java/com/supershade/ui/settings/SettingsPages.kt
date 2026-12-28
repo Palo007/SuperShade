@@ -156,6 +156,7 @@ private val searchIndex: List<Pair<String, SettingsPage>> = listOf(
     "Hide the system's pop-ups" to SettingsPage.FEEDBACK,
     "Spacing between the shade's parts" to SettingsPage.APPEARANCE,
     "Hide paused media after" to SettingsPage.APPEARANCE,
+    "Swiped media notifications: hide until it plays again" to SettingsPage.NOTIFICATIONS,
     "Check for updates" to SettingsPage.ABOUT,
     "What's new" to SettingsPage.ABOUT,
 )

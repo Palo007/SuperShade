@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -301,6 +302,9 @@ fun PlusNotificationsSection() {
                 PlusSettings.put(context, PlusSettings.SWIPE_SENSITIVITY, it)
             }
         }
+        PlusCard("Media notifications") {
+            MediaSwipeSettings()
+        }
     }
 }
 
@@ -518,6 +522,58 @@ fun PopupBlurSetting() {
     ) {
         blur = it
         PlusSettings.put(context, PlusSettings.POPUP_BLUR, it)
+    }
+}
+
+/** What swiping a playing app's ongoing notification does, and the ones waiting to play again. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MediaSwipeSettings() {
+    val context = LocalContext.current
+    var mode by remember { mutableStateOf(PlusSettings.mediaSwipe(context)) }
+    Text("When you swipe one away", style = MaterialTheme.typography.titleSmall)
+    Text(
+        when (mode) {
+            PlusSettings.MEDIA_SWIPE_UNTIL_UNSNOOZE ->
+                "Like other persistent notifications: hidden until you unsnooze it in History."
+            PlusSettings.MEDIA_SWIPE_DONT_HIDE ->
+                "Only swiped out of the list: it stays on the status bar and returns with the player's next update."
+            else ->
+                "Hidden until the player next plays. If it's playing when you swipe, the music goes on and " +
+                    "the notification returns after a pause and play."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(top = 8.dp),
+    ) {
+        listOf(
+            PlusSettings.MEDIA_SWIPE_UNTIL_PLAY to "Hide until it plays",
+            PlusSettings.MEDIA_SWIPE_UNTIL_UNSNOOZE to "Hide until unsnoozed",
+            PlusSettings.MEDIA_SWIPE_DONT_HIDE to "Don't hide",
+        ).forEach { (value, label) ->
+            androidx.compose.material3.FilterChip(
+                selected = mode == value,
+                onClick = {
+                    mode = value
+                    PlusSettings.put(context, PlusSettings.MEDIA_SWIPE, value)
+                },
+                label = { Text(label) },
+            )
+        }
+    }
+
+    val notifications = org.koin.compose.koinInject<com.supershade.domain.notification.NotificationRepository>()
+    val snoozed by notifications.snoozedRecords.collectAsState()
+    val waiting = snoozed.filter { it.untilPlay }
+    if (waiting.isNotEmpty()) {
+        Divider()
+        Text("Hidden until they play", style = MaterialTheme.typography.titleSmall)
+        waiting.forEach { record ->
+            HiddenPlayerRow(record.packageName, record.title) { notifications.unsnooze(record.key) }
+        }
     }
 }
 

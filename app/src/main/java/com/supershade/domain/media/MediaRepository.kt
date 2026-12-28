@@ -87,6 +87,17 @@ class MediaRepository(private val context: Context) {
     private companion object {
         /** After "pause and hide", the player may still report playing for a moment. */
         const val HIDE_GRACE_MS = 3_000L
+
+        val BUSY_STATES = setOf(
+            PlaybackState.STATE_PLAYING,
+            PlaybackState.STATE_BUFFERING,
+            PlaybackState.STATE_CONNECTING,
+            PlaybackState.STATE_FAST_FORWARDING,
+            PlaybackState.STATE_REWINDING,
+            PlaybackState.STATE_SKIPPING_TO_NEXT,
+            PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+            PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM,
+        )
     }
 
     fun play() { activeController?.transportControls?.play() }
@@ -140,6 +151,21 @@ class MediaRepository(private val context: Context) {
     private val _hiddenPackages = MutableStateFlow(PlusSettings.mediaHiddenUntilPlay(context))
     /** Players hidden until they play again. */
     val hiddenPackages: StateFlow<Set<String>> = _hiddenPackages.asStateFlow()
+
+    /** Told which packages are playing, and which are playing or between states. */
+    var playbackListener: ((playing: Set<String>, busy: Set<String>) -> Unit)? = null
+        set(value) {
+            field = value
+            reportPlayback()
+        }
+
+    private fun reportPlayback() {
+        val listener = playbackListener ?: return
+        fun packagesIn(states: Set<Int>) = lastControllers
+            .filter { it.playbackState?.state in states }
+            .mapNotNullTo(mutableSetOf()) { it.packageName }
+        listener(packagesIn(setOf(PlaybackState.STATE_PLAYING)), packagesIn(BUSY_STATES))
+    }
 
     // Kept after every property the first refresh() touches, so they're set up before it runs.
     init {
@@ -262,6 +288,7 @@ class MediaRepository(private val context: Context) {
         val all = controllers.orEmpty()
         lastControllers = all
         syncTracked(all)
+        reportPlayback()
         val visible = visibleControllers(all)
         val best = visible.firstOrNull {
             it.playbackState?.state == PlaybackState.STATE_PLAYING

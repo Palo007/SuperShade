@@ -4,6 +4,7 @@ import android.service.notification.StatusBarNotification
 import com.supershade.domain.notification.model.ShadeCategory
 import com.supershade.domain.notification.model.ShadeNotification
 import com.supershade.domain.notification.model.toShadeNotification
+import com.supershade.plus.PlusSettings
 import com.supershade.settings.ClassificationMode
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,8 @@ data class SnoozeRecord(
     val text: String,
     val untilTimestamp: Long,
     val shadeNotification: ShadeNotification? = null,
+    /** A media notification: it comes back when its player next plays. */
+    val untilPlay: Boolean = false,
 )
 
 class NotificationRepository(
@@ -154,6 +157,9 @@ class NotificationRepository(
      */
     private val keptHidden: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
+    /** Media notifications are not kept hidden like that: they come back when the player plays. */
+    private val untilPlay = HiddenUntilPlay()
+
     /** Keys saved as live in the Vault this boot, until the listener replay confirms them. */
     @Volatile private var vaultLiveKeys: Set<String> = emptySet()
 
@@ -163,6 +169,8 @@ class NotificationRepository(
      */
     fun restoreFromVault() {
         keptHidden += vault?.keptHiddenKeys().orEmpty()
+        // A notification key is "user|package|id|tag|uid".
+        vault?.untilPlayKeys().orEmpty().forEach { untilPlay.restore(it, it.split('|').getOrElse(1) { "" }) }
         val snap = vault?.load() ?: return
         vaultLiveKeys = snap.liveKeys
         _pinnedKeys.update { it + snap.pinnedKeys }
@@ -293,6 +301,7 @@ class NotificationRepository(
         snoozedUntil.remove(key)
         snoozeRequestedAt.remove(key)
         if (keptHidden.remove(key)) vault?.setKeptHiddenKeys(keptHidden)
+        forgetUntilPlay(key)
         _snoozedRecords.update { it.filter { r -> r.key != key } }
         val wake = snoozer
         if (wake != null) {
@@ -309,6 +318,25 @@ class NotificationRepository(
         }
     }
 
+    private fun forgetUntilPlay(key: String) {
+        if (untilPlay.remove(key)) vault?.setUntilPlayKeys(untilPlay.keys)
+    }
+
+    private fun hideUntilPlay(key: String, packageName: String) {
+        untilPlay.add(key, packageName)
+        vault?.setUntilPlayKeys(untilPlay.keys)
+    }
+
+    /** From the media sessions: brings back the media notifications whose player started again. */
+    fun onPlayback(playing: Set<String>, busy: Set<String>) {
+        // Without the listener Android can't be asked to wake them: try again on the next change.
+        val due = untilPlay.onPlayback(playing, busy)
+        if (snoozer != null) due.forEach(::unsnooze)
+    }
+
+    private fun StatusBarNotification.isMedia(): Boolean =
+        notification.extras.containsKey(android.app.Notification.EXTRA_MEDIA_SESSION)
+
     /**
      * Whether a post from Android for [key] should stay hidden. Android doesn't deliver posts for
      * notifications it holds snoozed, so a post well after the snooze request means it woke up
@@ -322,6 +350,7 @@ class NotificationRepository(
         else {
             snoozedUntil.remove(key)
             snoozeRequestedAt.remove(key)
+            forgetUntilPlay(key)
             _snoozedRecords.update { it.filter { r -> r.key != key } }
             false
         }
@@ -355,6 +384,11 @@ class NotificationRepository(
         val liveKeys = snoozed.map { it.key }.toSet()
         val known = _snoozedRecords.value.associateBy { it.key }
         val records = snoozed.mapNotNull { sbn ->
+            // Hidden for good before media notifications got their own rule.
+            if (sbn.isMedia() && keptHidden.remove(sbn.key)) {
+                vault?.setKeptHiddenKeys(keptHidden)
+                hideUntilPlay(sbn.key, sbn.packageName)
+            }
             known[sbn.key] ?: run {
                 val shade = sbn.toShadeNotification(
                     categoryEngine.categorize(sbn, currentClassificationMode, currentAppOverrides, adaptiveLoop)
@@ -368,6 +402,7 @@ class NotificationRepository(
                     text = shade.text,
                     untilTimestamp = snoozedUntil[sbn.key] ?: UNKNOWN_SNOOZE_END,
                     shadeNotification = shade,
+                    untilPlay = sbn.key in untilPlay,
                 )
             }
         }
@@ -536,11 +571,20 @@ class NotificationRepository(
         // Checked before isSnoozed: Android re-posts some of these several times in a row (one per
         // overlay window), and every post it delivers is showing in the system shade, so each one
         // must be snoozed again, even inside the grace window.
+        if (shade.key in keptHidden && sbn.isMedia()) {
+            // Hidden for good before media notifications got their own rule: it may show again.
+            keptHidden.remove(shade.key)
+            vault?.setKeptHiddenKeys(keptHidden)
+            snoozedUntil.remove(shade.key)
+            _snoozedRecords.update { it.filter { r -> r.key != shade.key } }
+        }
         if (shade.key in keptHidden && snoozer != null) {
             rehide(shade)
             return false
         }
         if (isSnoozed(shade.key)) return false
+        // Android delivered it, so it isn't hidden any more (a reboot, or a fresh post).
+        forgetUntilPlay(shade.key)
 
         // Capture whether this key is genuinely new BEFORE updating the list.
         val existing = currentList().firstOrNull { it.key == shade.key }
@@ -753,11 +797,20 @@ class NotificationRepository(
     fun cancelAndRemove(key: String) {
         if (heldBackSummary(key)) return
         val target = _notifications.value.find { it.key == key }
-        if (target != null && target.isOngoing && !target.isRestored && snoozer != null) {
+        val mediaSwipe = if (activeSbns[key]?.isMedia() == true) context?.let(PlusSettings::mediaSwipe) ?: PlusSettings.MEDIA_SWIPE_UNTIL_PLAY else null
+        // "Don't hide" leaves a media notification to the plain cancel below.
+        if (target != null && target.isOngoing && !target.isRestored && snoozer != null &&
+            mediaSwipe != PlusSettings.MEDIA_SWIPE_DONT_HIDE
+        ) {
             // Android ignores a cancel for a persistent notification, so it would stay on the
             // status bar and in the system shade. Snoozing hides it there as well.
             snooze(key, HIDE_PERSISTENT_MS)
-            if (keptHidden.add(key)) vault?.setKeptHiddenKeys(keptHidden)
+            if (mediaSwipe == PlusSettings.MEDIA_SWIPE_UNTIL_PLAY) {
+                hideUntilPlay(key, target.packageName)
+                _snoozedRecords.update { list -> list.map { if (it.key == key) it.copy(untilPlay = true) else it } }
+            } else if (keptHidden.add(key)) {
+                vault?.setKeptHiddenKeys(keptHidden)
+            }
             _lastDismissed.value = target
             return
         }

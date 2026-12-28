@@ -57,6 +57,14 @@ class NotificationVault(context: Context) {
         io.launch { prefs.edit().putStringSet(KEY_KEPT_HIDDEN, copy).apply() }
     }
 
+    /** Media notifications the user dismissed: hidden until their player next plays. */
+    fun untilPlayKeys(): Set<String> = prefs.getStringSet(KEY_UNTIL_PLAY, null)?.toSet().orEmpty()
+
+    fun setUntilPlayKeys(keys: Set<String>) {
+        val copy = keys.toSet()
+        io.launch { prefs.edit().putStringSet(KEY_UNTIL_PLAY, copy).apply() }
+    }
+
     /** Reads the Vault. Call once at startup, off the main thread. */
     fun load(): Snapshot {
         val boot = currentBootCount()
@@ -284,6 +292,7 @@ class NotificationVault(context: Context) {
         const val KEY_BOOT = "boot_count"
         const val KEY_HISTORY = "history"
         private const val KEY_KEPT_HIDDEN = "kept_hidden"
+        private const val KEY_UNTIL_PLAY = "hidden_until_play"
         const val ICON_PX = 128
     }
 }

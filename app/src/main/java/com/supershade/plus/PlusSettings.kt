@@ -68,6 +68,17 @@ object PlusSettings {
             ?.takeIf { it == MEDIA_CARD_FULL || it == MEDIA_CARD_COMPACT || it == MEDIA_CARD_HIDDEN }
             ?: MEDIA_CARD_FULL
 
+    /** What swiping an ongoing media notification does. */
+    const val MEDIA_SWIPE = "media_notification_swipe"
+    const val MEDIA_SWIPE_UNTIL_PLAY = "until_play"
+    const val MEDIA_SWIPE_UNTIL_UNSNOOZE = "until_unsnooze"
+    const val MEDIA_SWIPE_DONT_HIDE = "dont_hide"
+
+    fun mediaSwipe(context: Context): String =
+        prefs(context).getString(MEDIA_SWIPE, null)
+            ?.takeIf { it == MEDIA_SWIPE_UNTIL_UNSNOOZE || it == MEDIA_SWIPE_DONT_HIDE }
+            ?: MEDIA_SWIPE_UNTIL_PLAY
+
     const val MEDIA_HIDDEN_UNTIL_PLAY = "media_hidden_until_play"
     const val MEDIA_ALWAYS_HIDDEN = "media_always_hidden"
     const val MEDIA_AUTO_HIDE_MINUTES = "media_auto_hide_minutes"

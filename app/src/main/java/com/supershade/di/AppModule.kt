@@ -38,7 +38,10 @@ val appModule = module {
     single { com.supershade.domain.audio.AudioRepository(androidContext()) }
     single { TileRepository(androidContext(), get(), get()) }
     single { TileToggler(androidContext(), get(), get(), get(), get()) }
-    single { MediaRepository(androidContext()) }
+    single {
+        val notifications: NotificationRepository = get()
+        MediaRepository(androidContext()).also { it.playbackListener = notifications::onPlayback }
+    }
     single { BrightnessRepository(androidContext(), get()) }
     single { UpdateChecker() }
     single { com.supershade.plus.VolumeSkip(androidContext(), get(), get()) }
